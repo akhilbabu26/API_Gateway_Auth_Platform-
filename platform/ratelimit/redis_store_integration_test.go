@@ -12,7 +12,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Set RATE_LIMIT_TEST_REDIS_URL to run this integration test against Redis.
 func TestRedisStoreSharedAtomicWindowAndExpiry(t *testing.T) {
 	redisURL := os.Getenv("RATE_LIMIT_TEST_REDIS_URL")
 	if redisURL == "" {

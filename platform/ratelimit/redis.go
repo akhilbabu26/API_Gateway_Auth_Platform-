@@ -8,8 +8,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Redis is a compatibility wrapper for callers that need a self-owned client.
-// Gateway processes should prefer NewRedisStore with their existing shared client.
 type Redis struct {
 	client *redis.Client
 	store  *RedisStore
