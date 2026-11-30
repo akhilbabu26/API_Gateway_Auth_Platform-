@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// Store atomically consumes one request from an identity's sliding window.
 type Store interface {
 	Allow(context.Context, string, int, time.Duration) (allowed bool, remaining int, retryAfter time.Duration, err error)
 }

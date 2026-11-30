@@ -90,6 +90,8 @@ func main() {
 
 	authSvc := internal.NewService(repo, passHasher, tokenMgr, otpMgr, mailer)
 	authHandler := internal.NewHandler(authSvc)
+	tenantRepo := internal.NewTenantRepository(pool)
+	tenantHandler := internal.NewTenantHandler(tenantRepo, passHasher)
 	healthHandler := internal.NewHealthHandler(pool, rdb, cfg.AppEnv)
 
 	// 6. Router & Middleware Stack
@@ -112,6 +114,17 @@ func main() {
 		r.Post("/login", authHandler.Login)
 		r.Post("/refresh", authHandler.Refresh)
 		r.Post("/logout", authHandler.Logout)
+	})
+
+	r.Route("/tenants", func(r chi.Router) {
+		r.Post("/register", tenantHandler.Register)
+		r.Group(func(r chi.Router) {
+			r.Use(internal.TenantIdentity(tokenMgr, tenantRepo))
+			r.Get("/me", tenantHandler.Me)
+			r.Get("/{id}", tenantHandler.Get)
+			r.Patch("/{id}", tenantHandler.Update)
+			r.Patch("/{id}/status", tenantHandler.Status)
+		})
 	})
 
 	// 7. Explicit Bind on 0.0.0.0 for Containers & Cloud Instances

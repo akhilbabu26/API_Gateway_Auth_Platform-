@@ -11,8 +11,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// RedisStore uses a sorted-set sliding window. Lua keeps prune/count/add atomic
-// across every gateway instance sharing this Redis client/database.
 type RedisStore struct {
 	client redis.UniversalClient
 }
