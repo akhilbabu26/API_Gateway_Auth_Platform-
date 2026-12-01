@@ -69,6 +69,18 @@ type Config struct {
 
 	// JWTIssuer is the expected token issuer claim (must match Auth Service).
 	JWTIssuer string
+
+	// RiskEnabled enables Device Risk Engine evaluation on sensitive auth routes.
+	RiskEnabled bool
+
+	// RiskServiceURL is the internal base URL for the Device Risk Engine.
+	RiskServiceURL string
+
+	// RiskServiceAuthSecret is the shared HMAC secret used to sign X-Service-Auth JWTs.
+	RiskServiceAuthSecret string
+
+	// RiskEvalTimeout is the maximum deadline for synchronous Risk Engine evaluation.
+	RiskEvalTimeout time.Duration
 }
 
 // LoadAndValidate loads configuration from .env files and environment variables,
@@ -161,26 +173,45 @@ func LoadFromEnv() (*Config, error) {
 		}
 	}
 
+	riskEnabled := parseBoolWithDefault(os.Getenv("GATEWAY_RISK_ENABLED"), false)
+	riskServiceURL := strings.TrimSpace(os.Getenv("RISK_SERVICE_URL"))
+	if riskServiceURL == "" {
+		if appEnv == "production" {
+			riskServiceURL = "http://risk-service:8082"
+		} else {
+			riskServiceURL = "http://localhost:8082"
+		}
+	}
+	riskServiceSecret := strings.TrimSpace(os.Getenv("RISK_SERVICE_AUTH_SECRET"))
+	if riskServiceSecret == "" && appEnv != "production" {
+		riskServiceSecret = "dev-risk-service-auth-secret-32c"
+	}
+	riskEvalTimeout := parseDurationWithDefault(os.Getenv("GATEWAY_RISK_TIMEOUT"), 200*time.Millisecond)
+
 	cfg := &Config{
-		AppEnv:               appEnv,
-		Port:                 port,
-		AuthServiceURL:       authServiceURL,
-		ReadTimeout:          readTimeout,
-		WriteTimeout:         writeTimeout,
-		IdleTimeout:          idleTimeout,
-		ShutdownTimeout:      shutdownTimeout,
-		CBFailureThreshold:   cbFailureThreshold,
-		CBCooldown:           cbCooldown,
-		CBHalfOpenMaxCalls:   cbHalfOpenMaxCalls,
-		RateLimitEnabled:     rateLimitEnabled,
-		RedisURL:             redisURL,
-		RateLimitRequests:    rateLimitRequests,
-		RateLimitWindow:      rateLimitWindow,
-		RateLimitFailureMode: rateLimitFailureMode,
-		RateLimitKeySecret:   rateLimitKeySecret,
-		TrustedProxies:       trustedProxies,
-		JWTSecret:            jwtSecret,
-		JWTIssuer:            jwtIssuer,
+		AppEnv:                appEnv,
+		Port:                  port,
+		AuthServiceURL:        authServiceURL,
+		ReadTimeout:           readTimeout,
+		WriteTimeout:          writeTimeout,
+		IdleTimeout:           idleTimeout,
+		ShutdownTimeout:       shutdownTimeout,
+		CBFailureThreshold:    cbFailureThreshold,
+		CBCooldown:            cbCooldown,
+		CBHalfOpenMaxCalls:    cbHalfOpenMaxCalls,
+		RateLimitEnabled:      rateLimitEnabled,
+		RedisURL:              redisURL,
+		RateLimitRequests:     rateLimitRequests,
+		RateLimitWindow:       rateLimitWindow,
+		RateLimitFailureMode:  rateLimitFailureMode,
+		RateLimitKeySecret:    rateLimitKeySecret,
+		TrustedProxies:        trustedProxies,
+		JWTSecret:             jwtSecret,
+		JWTIssuer:             jwtIssuer,
+		RiskEnabled:           riskEnabled,
+		RiskServiceURL:        riskServiceURL,
+		RiskServiceAuthSecret: riskServiceSecret,
+		RiskEvalTimeout:       riskEvalTimeout,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -273,6 +304,19 @@ func (c *Config) Validate() error {
 	}
 	if c.JWTSecret == "" {
 		return fmt.Errorf("config: GATEWAY_JWT_SECRET cannot be empty")
+	}
+
+	if c.RiskEnabled {
+		parsedRisk, err := url.Parse(c.RiskServiceURL)
+		if err != nil || (parsedRisk.Scheme != "http" && parsedRisk.Scheme != "https") || parsedRisk.Host == "" {
+			return fmt.Errorf("config: invalid RISK_SERVICE_URL %q", c.RiskServiceURL)
+		}
+		if len(c.RiskServiceAuthSecret) < 32 {
+			return fmt.Errorf("config: RISK_SERVICE_AUTH_SECRET must be at least 32 characters when risk evaluation is enabled")
+		}
+		if c.RiskEvalTimeout <= 0 {
+			return fmt.Errorf("config: GATEWAY_RISK_TIMEOUT must be positive, got %v", c.RiskEvalTimeout)
+		}
 	}
 
 	return nil

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"gateway/internal/auth"
 	"gateway/internal/config"
+	gwmiddleware "gateway/internal/middleware"
 	"gateway/internal/proxy"
+	"gateway/internal/riskclient"
 	"net/http"
 	"net/url"
 	"platform/circuitbreaker"
@@ -36,6 +38,7 @@ type Server struct {
 	rateLimiterMW func(http.Handler) http.Handler
 	tokenManager  *jwt.TokenManager
 	jwtMiddleware func(http.Handler) http.Handler
+	riskEvaluator gwmiddleware.RiskEvaluator
 }
 
 // ServerOption defines optional configuration for initializing the Server.
@@ -59,6 +62,13 @@ func WithRateLimitStore(store ratelimit.Store) ServerOption {
 func WithTokenManager(tm *jwt.TokenManager) ServerOption {
 	return func(s *Server) {
 		s.tokenManager = tm
+	}
+}
+
+// WithRiskEvaluator allows injecting a custom RiskEvaluator (e.g. for testing).
+func WithRiskEvaluator(e gwmiddleware.RiskEvaluator) ServerOption {
+	return func(s *Server) {
+		s.riskEvaluator = e
 	}
 }
 
@@ -151,6 +161,11 @@ func NewServer(cfg *config.Config, opts ...ServerOption) (*Server, error) {
 	}
 	s.jwtMiddleware = auth.JWTAuth(s.tokenManager, cfg.JWTIssuer)
 
+	// Initialize Device Risk Engine Client if enabled and not injected
+	if s.riskEvaluator == nil && cfg.RiskEnabled {
+		s.riskEvaluator = riskclient.NewClient(cfg.RiskServiceURL, cfg.RiskServiceAuthSecret, cfg.RiskEvalTimeout)
+	}
+
 	if err := s.setupRoutes(); err != nil {
 		return nil, err
 	}
@@ -205,10 +220,37 @@ func (s *Server) setupProxyRoutes() error {
 		return fmt.Errorf("server: failed to initialize api/v1 auth reverse proxy: %w", err)
 	}
 
-	// 6. Mount auth routes inside a protected route group where rate limiting is applied
+	// 6. Mount auth routes inside a protected route group where rate limiting (and optional RiskGuard) is applied
 	s.router.Group(func(r chi.Router) {
 		if s.rateLimiterMW != nil {
 			r.Use(s.rateLimiterMW)
+		}
+
+		if s.riskEvaluator != nil {
+			riskGuard := gwmiddleware.RiskGuard(s.riskEvaluator, gwmiddleware.RiskGuardConfig{
+				EvalTimeout: s.cfg.RiskEvalTimeout,
+				FailClosedRoutes: map[string]bool{
+					"POST /auth/reset-password":         true,
+					"POST /auth/forgot-password":        true,
+					"POST /api/v1/auth/reset-password":  true,
+					"POST /api/v1/auth/forgot-password": true,
+				},
+			})
+
+			r.Group(func(protected chi.Router) {
+				protected.Use(riskGuard)
+				protected.Post("/auth/login", authProxy.ServeHTTP)
+				protected.Post("/auth/register", authProxy.ServeHTTP)
+				protected.Post("/auth/forgot-password", authProxy.ServeHTTP)
+				protected.Post("/auth/reset-password", authProxy.ServeHTTP)
+				protected.Post("/auth/refresh", authProxy.ServeHTTP)
+
+				protected.Post("/api/v1/auth/login", apiV1AuthProxy.ServeHTTP)
+				protected.Post("/api/v1/auth/register", apiV1AuthProxy.ServeHTTP)
+				protected.Post("/api/v1/auth/forgot-password", apiV1AuthProxy.ServeHTTP)
+				protected.Post("/api/v1/auth/reset-password", apiV1AuthProxy.ServeHTTP)
+				protected.Post("/api/v1/auth/refresh", apiV1AuthProxy.ServeHTTP)
+			})
 		}
 
 		r.Handle("/auth", authProxy)

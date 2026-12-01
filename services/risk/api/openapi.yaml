@@ -1,0 +1,216 @@
+openapi: 3.1.0
+info:
+  title: Device Risk Engine API
+  version: 1.1.0
+  description: >
+    Standalone internal microservice for probabilistic device identification,
+    telemetry ingestion, deterministic rule evaluation, risk scoring, and
+    threshold-based policy decisioning. Accessed exclusively via the API Gateway.
+servers:
+  - url: http://risk-service:8082
+    description: Internal Docker Compose network
+paths:
+  /healthz:
+    get:
+      summary: Process liveness probe
+      responses:
+        "200":
+          description: Service process is alive
+  /readyz:
+    get:
+      summary: Dependency readiness probe (PostgreSQL required, Redis optional/degraded)
+      responses:
+        "200":
+          description: Ready or degraded (Redis down, Postgres up)
+        "503":
+          description: PostgreSQL unavailable
+  /metrics:
+    get:
+      summary: Prometheus metrics endpoint
+      responses:
+        "200":
+          description: Prometheus text exposition format
+  /v1/devices/register:
+    post:
+      summary: Register or resolve a tenant-scoped device
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+      responses:
+        "200":
+          description: Device resolved or registered
+        "400":
+          description: Invalid payload or X-Tenant-ID
+        "401":
+          description: Missing or invalid X-Service-Auth
+        "403":
+          description: Service token not authorized for tenant
+  /v1/devices/{deviceId}:
+    get:
+      summary: Retrieve device profile and latest risk summary
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Device profile
+        "404":
+          description: Device not found for tenant
+  /v1/devices/{deviceId}/assessments:
+    get:
+      summary: Paginated risk assessment and decision history for a device
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Assessment history list
+        "404":
+          description: Device not found for tenant
+  /v1/telemetry:
+    post:
+      summary: Idempotent telemetry ingestion
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Telemetry ingested or replayed
+  /v1/risk/evaluate:
+    post:
+      summary: Evaluate device risk and resolve policy enforcement decision
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: X-Forwarded-For
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Separated assessment and decision response
+        "409":
+          description: Idempotency-Key reused with different request payload
+        "429":
+          description: Concurrency limit exceeded
+  /v1/rules:
+    get:
+      summary: List published rules for tenant
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+      responses:
+        "200":
+          description: Published rule list
+    post:
+      summary: Create v1 of a risk rule
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+      responses:
+        "201":
+          description: Rule v1 created and published
+        "409":
+          description: Rule code already exists
+        "422":
+          description: Invalid rule AST, disallowed field, or depth > 4
+  /v1/rules/{code}:
+    put:
+      summary: Publish immutable v+1 version of an existing rule
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: New rule version published
+        "404":
+          description: Rule code not found
+        "422":
+          description: Invalid rule definition
+  /v1/rules/{code}/status:
+    patch:
+      summary: Enable or disable rule publication pointer
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Rule publication status updated
+  /v1/policies:
+    get:
+      summary: List published policies for tenant
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+      responses:
+        "200":
+          description: Published policy list
+    put:
+      summary: Publish immutable v+1 threshold policy for (http_method, route_pattern)
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - $ref: "#/components/parameters/ServiceAuth"
+      responses:
+        "200":
+          description: Policy version published
+        "422":
+          description: Invalid thresholds or route pattern
+components:
+  parameters:
+    TenantID:
+      name: X-Tenant-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ServiceAuth:
+      name: X-Service-Auth
+      in: header
+      required: true
+      schema:
+        type: string
+        example: Bearer <service-jwt>
