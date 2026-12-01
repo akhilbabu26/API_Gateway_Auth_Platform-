@@ -1,0 +1,47 @@
+# Multi-stage Dockerfile for Device Risk Engine in Go Multi-Module Workspace
+
+# Stage 1: Build binary
+FROM golang:1.26-alpine AS builder
+
+WORKDIR /app
+
+RUN apk add --no-cache git ca-certificates tzdata
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+# Copy Go workspace definitions and module manifests for layer caching
+COPY go.work go.work.sum ./
+COPY platform/go.mod platform/go.sum* ./platform/
+COPY services/auth/go.mod services/auth/go.sum* ./services/auth/
+COPY services/gateway/go.mod services/gateway/go.sum* ./services/gateway/
+COPY services/risk/go.mod services/risk/go.sum* ./services/risk/
+
+RUN go mod download
+
+# Copy required workspace source
+COPY platform/ ./platform/
+COPY services/risk/ ./services/risk/
+
+WORKDIR /app/services/risk
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    -ldflags="-w -s -extldflags '-static'" \
+    -o /bin/risk-server ./cmd/server
+
+# Stage 2: Minimal hardened runtime image
+FROM alpine:3.19
+
+RUN apk --no-cache add ca-certificates tzdata
+
+WORKDIR /app
+
+COPY --from=builder /etc/passwd /etc/passwd
+COPY --from=builder /etc/group /etc/group
+COPY --from=builder /bin/risk-server /app/risk-server
+
+USER appuser:appgroup
+
+EXPOSE 8082
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["/app/risk-server", "-healthcheck"]
+
+ENTRYPOINT ["/app/risk-server"]
