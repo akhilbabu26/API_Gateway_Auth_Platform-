@@ -165,50 +165,68 @@ CREATE TABLE IF NOT EXISTS risk_decisions (
 
 -- 7. Defense-in-Depth Row-Level Security (RLS)
 ALTER TABLE devices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE devices FORCE ROW LEVEL SECURITY;
 ALTER TABLE telemetry_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE telemetry_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_rule_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_rule_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_rule_publications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_rule_publications FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_policy_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_policy_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_policy_publications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_policy_publications FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_assessments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_assessments FORCE ROW LEVEL SECURITY;
 ALTER TABLE assessment_triggered_rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE assessment_triggered_rules FORCE ROW LEVEL SECURITY;
 ALTER TABLE risk_decisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE risk_decisions FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS tenant_isolation ON devices;
 CREATE POLICY tenant_isolation ON devices
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON telemetry_events;
 CREATE POLICY tenant_isolation ON telemetry_events
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_rule_versions;
 CREATE POLICY tenant_isolation ON risk_rule_versions
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_rule_publications;
 CREATE POLICY tenant_isolation ON risk_rule_publications
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_policy_versions;
 CREATE POLICY tenant_isolation ON risk_policy_versions
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_policy_publications;
 CREATE POLICY tenant_isolation ON risk_policy_publications
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_assessments;
 CREATE POLICY tenant_isolation ON risk_assessments
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON assessment_triggered_rules;
 CREATE POLICY tenant_isolation ON assessment_triggered_rules
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS tenant_isolation ON risk_decisions;
 CREATE POLICY tenant_isolation ON risk_decisions
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 -- +goose StatementEnd
 
 -- +goose Down
