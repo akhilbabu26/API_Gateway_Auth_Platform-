@@ -56,6 +56,22 @@ func TestControlSchemaMigration_EmbeddedStructure(t *testing.T) {
 	if strings.Count(sqlText, "WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)") != len(requiredTables) {
 		t.Errorf("expected WITH CHECK RLS policy on all %d tables", len(requiredTables))
 	}
+
+	rawFn002, err := MigrationFS.ReadFile("migration/002_domain_lookup_fn.sql")
+	if err != nil {
+		t.Fatalf("failed to read 002_domain_lookup_fn.sql: %v", err)
+	}
+	fn002 := string(rawFn002)
+	for _, mustContain := range []string{
+		"SET search_path = pg_catalog, public",
+		"FROM public.route_domains",
+		"REVOKE ALL ON FUNCTION public.resolve_verified_domain_tenant(VARCHAR) FROM PUBLIC",
+		"GRANT EXECUTE ON FUNCTION public.resolve_verified_domain_tenant(VARCHAR) TO apigateway_runtime",
+	} {
+		if !strings.Contains(fn002, mustContain) {
+			t.Errorf("002_domain_lookup_fn.sql missing %q", mustContain)
+		}
+	}
 }
 
 func TestControlSchemaMigration_LivePostgresAndRLS(t *testing.T) {
@@ -122,13 +138,60 @@ func TestControlSchemaMigration_LivePostgresAndRLS(t *testing.T) {
 		t.Fatal("expected routes.risk_enabled to default to false")
 	}
 
-	// Cross-tenant SELECT must return 0 rows for tenantB
-	var visibleCount int
+	// Cross-tenant SELECT, UPDATE, DELETE must affect/return 0 rows for tenantB under apigateway_runtime
 	err = WithTenantTx(ctx, pool, tenantB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM routes WHERE route_id = $1`, routeID).Scan(&visibleCount)
+		if _, err := tx.Exec(ctx, `SET LOCAL ROLE apigateway_runtime`); err != nil {
+			return err
+		}
+		var visibleCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM routes WHERE route_id = $1`, routeID).Scan(&visibleCount); err != nil || visibleCount != 0 {
+			t.Fatalf("expected 0 rows visible to tenantB under RLS, got count=%d err=%v", visibleCount, err)
+		}
+		if tag, err := tx.Exec(ctx, `UPDATE routes SET risk_enabled = TRUE WHERE route_id = $1`, routeID); err == nil && tag.RowsAffected() != 0 {
+			t.Fatalf("expected cross-tenant UPDATE to affect 0 rows, got %d", tag.RowsAffected())
+		}
+		if tag, err := tx.Exec(ctx, `DELETE FROM routes WHERE route_id = $1`, routeID); err == nil && tag.RowsAffected() != 0 {
+			t.Fatalf("expected cross-tenant DELETE to affect 0 rows, got %d", tag.RowsAffected())
+		}
+		return nil
 	})
-	if err != nil || visibleCount != 0 {
-		t.Fatalf("expected 0 rows visible to tenantB under RLS, got count=%d err=%v", visibleCount, err)
+	if err != nil {
+		t.Fatalf("tenantB cross-tenant isolation check failed: %v", err)
+	}
+
+	// Missing tenant context under apigateway_runtime must block direct table access while allowing verified domain lookup.
+	host := "verified-" + uuid.NewString()[:8] + ".example.com"
+	var domainID uuid.UUID
+	if err := WithTenantTx(ctx, pool, tenantA, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`INSERT INTO route_domains (tenant_id, hostname, verification_token, status) VALUES ($1, $2, 'tok', 'VERIFIED') RETURNING domain_id`,
+			tenantA, host,
+		).Scan(&domainID)
+	}); err != nil {
+		t.Fatalf("insert verified domain failed: %v", err)
+	}
+	defer func() {
+		_ = WithTenantTx(ctx, pool, tenantA, func(tx pgx.Tx) error {
+			_, _ = tx.Exec(ctx, `DELETE FROM route_domains WHERE domain_id = $1`, domainID)
+			return nil
+		})
+	}()
+
+	txNoCtx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin txNoCtx: %v", err)
+	}
+	defer func() { _ = txNoCtx.Rollback(ctx) }()
+	if _, err := txNoCtx.Exec(ctx, `SET LOCAL ROLE apigateway_runtime`); err != nil {
+		t.Fatalf("SET LOCAL ROLE apigateway_runtime: %v", err)
+	}
+	var directDomCount int
+	if err := txNoCtx.QueryRow(ctx, `SELECT count(*) FROM route_domains WHERE domain_id = $1`, domainID).Scan(&directDomCount); err != nil || directDomCount != 0 {
+		t.Fatalf("expected direct route_domains SELECT with missing tenant context to return 0, got %d err=%v", directDomCount, err)
+	}
+	var resolvedTenant uuid.UUID
+	if err := txNoCtx.QueryRow(ctx, `SELECT public.resolve_verified_domain_tenant($1)`, " "+strings.ToUpper(host)+" ").Scan(&resolvedTenant); err != nil || resolvedTenant != tenantA {
+		t.Fatalf("expected resolve_verified_domain_tenant under apigateway_runtime to return %s, got %s err=%v", tenantA, resolvedTenant, err)
 	}
 
 	// Cross-tenant WITH CHECK must reject inserting tenantA's tenant_id while RLS context is tenantB
