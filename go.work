@@ -3,6 +3,7 @@ go 1.26.3
 use (
 	./platform
 	./services/auth
+	./services/control
 	./services/gateway
 	./services/risk
 )
