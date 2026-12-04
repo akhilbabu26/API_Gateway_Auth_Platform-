@@ -36,9 +36,10 @@ type Server struct {
 	cbManager     *circuitbreaker.Manager
 	rateStore     ratelimit.Store
 	rateLimiterMW func(http.Handler) http.Handler
-	tokenManager  *jwt.TokenManager
-	jwtMiddleware func(http.Handler) http.Handler
-	riskEvaluator gwmiddleware.RiskEvaluator
+	tokenManager   *jwt.TokenManager
+	jwtMiddleware  func(http.Handler) http.Handler
+	riskEvaluator  gwmiddleware.RiskEvaluator
+	dynamicHandler http.Handler
 }
 
 // ServerOption defines optional configuration for initializing the Server.
@@ -69,6 +70,14 @@ func WithTokenManager(tm *jwt.TokenManager) ServerOption {
 func WithRiskEvaluator(e gwmiddleware.RiskEvaluator) ServerOption {
 	return func(s *Server) {
 		s.riskEvaluator = e
+	}
+}
+
+// WithDynamicHandler mounts a fallback handler for tenant-managed dynamic routes
+// while keeping platform routes (/healthz, /readyz, /auth/*, /api/v1/auth/*) isolated.
+func WithDynamicHandler(h http.Handler) ServerOption {
+	return func(s *Server) {
+		s.dynamicHandler = h
 	}
 }
 
@@ -178,7 +187,14 @@ func (s *Server) setupRoutes() error {
 	s.router.Get("/readyz", s.handleReadiness)
 
 	// Setup Reverse Proxy Routes
-	return s.setupProxyRoutes()
+	if err := s.setupProxyRoutes(); err != nil {
+		return err
+	}
+
+	if s.dynamicHandler != nil {
+		s.router.NotFound(s.dynamicHandler.ServeHTTP)
+	}
+	return nil
 }
 
 func (s *Server) setupProxyRoutes() error {

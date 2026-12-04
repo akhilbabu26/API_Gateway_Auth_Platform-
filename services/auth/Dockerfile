@@ -15,6 +15,9 @@ RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 COPY go.work go.work.sum ./
 COPY platform/go.mod platform/go.sum* ./platform/
 COPY services/auth/go.mod services/auth/go.sum* ./services/auth/
+COPY services/control/go.mod services/control/go.sum* ./services/control/
+COPY services/gateway/go.mod services/gateway/go.sum* ./services/gateway/
+COPY services/risk/go.mod services/risk/go.sum* ./services/risk/
 
 # Download dependencies
 RUN go mod download

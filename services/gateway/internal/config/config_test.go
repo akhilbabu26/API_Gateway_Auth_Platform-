@@ -280,6 +280,35 @@ func TestConfigValidationFailures(t *testing.T) {
 				t.Setenv("GATEWAY_JWT_SECRET", "short-secret")
 			},
 		},
+		{
+			name: "dynamic routing with invalid control service url",
+			modifyEnv: func() {
+				t.Setenv("GATEWAY_DYNAMIC_ROUTING_ENABLED", "true")
+				t.Setenv("CONTROL_SERVICE_URL", "not-a-url")
+				t.Setenv("CONTROL_SERVICE_AUTH_SECRET", "this-is-a-valid-32-char-secret-key-1234")
+			},
+		},
+		{
+			name: "dynamic routing in production without control auth secret",
+			modifyEnv: func() {
+				t.Setenv("APP_ENV", "production")
+				t.Setenv("GATEWAY_PORT", "8080")
+				t.Setenv("GATEWAY_JWT_SECRET", "prod-jwt-secret-with-at-least-32-chars")
+				t.Setenv("GATEWAY_RATE_LIMIT_ENABLED", "false")
+				t.Setenv("GATEWAY_DYNAMIC_ROUTING_ENABLED", "true")
+				t.Setenv("CONTROL_SERVICE_URL", "http://control-service:8083")
+				t.Setenv("CONTROL_SERVICE_AUTH_SECRET", "")
+				t.Setenv("RISK_SERVICE_AUTH_SECRET", "")
+			},
+		},
+		{
+			name: "dynamic routing with short control auth secret",
+			modifyEnv: func() {
+				t.Setenv("GATEWAY_DYNAMIC_ROUTING_ENABLED", "true")
+				t.Setenv("CONTROL_SERVICE_URL", "http://localhost:8083")
+				t.Setenv("CONTROL_SERVICE_AUTH_SECRET", "too-short")
+			},
+		},
 	}
 
 	for _, tt := range tests {

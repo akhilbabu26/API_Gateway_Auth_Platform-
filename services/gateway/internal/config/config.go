@@ -81,6 +81,18 @@ type Config struct {
 
 	// RiskEvalTimeout is the maximum deadline for synchronous Risk Engine evaluation.
 	RiskEvalTimeout time.Duration
+
+	// DynamicRoutingEnabled enables multi-tenant dynamic routing via Control API.
+	DynamicRoutingEnabled bool
+
+	// ControlServiceURL is the internal base URL for the Control API.
+	ControlServiceURL string
+
+	// ControlServiceAuthSecret is the shared HMAC secret used to sign X-Service-Auth JWTs for Control API.
+	ControlServiceAuthSecret string
+
+	// ControlClientTimeout is the HTTP client timeout for Control API snapshot/resolve calls.
+	ControlClientTimeout time.Duration
 }
 
 // LoadAndValidate loads configuration from .env files and environment variables,
@@ -188,30 +200,49 @@ func LoadFromEnv() (*Config, error) {
 	}
 	riskEvalTimeout := parseDurationWithDefault(os.Getenv("GATEWAY_RISK_TIMEOUT"), 200*time.Millisecond)
 
+	dynamicRoutingEnabled := parseBoolWithDefault(os.Getenv("GATEWAY_DYNAMIC_ROUTING_ENABLED"), false)
+	controlServiceURL := strings.TrimSpace(os.Getenv("CONTROL_SERVICE_URL"))
+	if controlServiceURL == "" {
+		if appEnv == "production" {
+			controlServiceURL = "http://control-service:8083"
+		} else {
+			controlServiceURL = "http://localhost:8083"
+		}
+	}
+	controlServiceSecret := strings.TrimSpace(os.Getenv("CONTROL_SERVICE_AUTH_SECRET"))
+	if controlServiceSecret == "" {
+		controlServiceSecret = riskServiceSecret
+	}
+	controlClientTimeout := parseDurationWithDefault(os.Getenv("GATEWAY_CONTROL_TIMEOUT"), 500*time.Millisecond)
+
 	cfg := &Config{
-		AppEnv:                appEnv,
-		Port:                  port,
-		AuthServiceURL:        authServiceURL,
-		ReadTimeout:           readTimeout,
-		WriteTimeout:          writeTimeout,
-		IdleTimeout:           idleTimeout,
-		ShutdownTimeout:       shutdownTimeout,
-		CBFailureThreshold:    cbFailureThreshold,
-		CBCooldown:            cbCooldown,
-		CBHalfOpenMaxCalls:    cbHalfOpenMaxCalls,
-		RateLimitEnabled:      rateLimitEnabled,
-		RedisURL:              redisURL,
-		RateLimitRequests:     rateLimitRequests,
-		RateLimitWindow:       rateLimitWindow,
-		RateLimitFailureMode:  rateLimitFailureMode,
-		RateLimitKeySecret:    rateLimitKeySecret,
-		TrustedProxies:        trustedProxies,
-		JWTSecret:             jwtSecret,
-		JWTIssuer:             jwtIssuer,
-		RiskEnabled:           riskEnabled,
-		RiskServiceURL:        riskServiceURL,
-		RiskServiceAuthSecret: riskServiceSecret,
-		RiskEvalTimeout:       riskEvalTimeout,
+		AppEnv:                   appEnv,
+		Port:                     port,
+		AuthServiceURL:           authServiceURL,
+		ReadTimeout:              readTimeout,
+		WriteTimeout:             writeTimeout,
+		IdleTimeout:              idleTimeout,
+		ShutdownTimeout:          shutdownTimeout,
+		CBFailureThreshold:       cbFailureThreshold,
+		CBCooldown:               cbCooldown,
+		CBHalfOpenMaxCalls:       cbHalfOpenMaxCalls,
+		RateLimitEnabled:         rateLimitEnabled,
+		RedisURL:                 redisURL,
+		RateLimitRequests:        rateLimitRequests,
+		RateLimitWindow:          rateLimitWindow,
+		RateLimitFailureMode:     rateLimitFailureMode,
+		RateLimitKeySecret:       rateLimitKeySecret,
+		TrustedProxies:           trustedProxies,
+		JWTSecret:                jwtSecret,
+		JWTIssuer:                jwtIssuer,
+		RiskEnabled:              riskEnabled,
+		RiskServiceURL:           riskServiceURL,
+		RiskServiceAuthSecret:    riskServiceSecret,
+		RiskEvalTimeout:          riskEvalTimeout,
+		DynamicRoutingEnabled:    dynamicRoutingEnabled,
+		ControlServiceURL:        controlServiceURL,
+		ControlServiceAuthSecret: controlServiceSecret,
+		ControlClientTimeout:     controlClientTimeout,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -316,6 +347,22 @@ func (c *Config) Validate() error {
 		}
 		if c.RiskEvalTimeout <= 0 {
 			return fmt.Errorf("config: GATEWAY_RISK_TIMEOUT must be positive, got %v", c.RiskEvalTimeout)
+		}
+	}
+
+	if c.DynamicRoutingEnabled {
+		parsedControl, err := url.Parse(c.ControlServiceURL)
+		if err != nil || (parsedControl.Scheme != "http" && parsedControl.Scheme != "https") || parsedControl.Host == "" {
+			return fmt.Errorf("config: invalid CONTROL_SERVICE_URL %q", c.ControlServiceURL)
+		}
+		if len(c.ControlServiceAuthSecret) < 32 {
+			return fmt.Errorf("config: CONTROL_SERVICE_AUTH_SECRET must be at least 32 characters when dynamic routing is enabled")
+		}
+		if c.AppEnv == "production" && c.ControlServiceAuthSecret == "dev-risk-service-auth-secret-32c" {
+			return fmt.Errorf("config: secure CONTROL_SERVICE_AUTH_SECRET is required in production")
+		}
+		if c.ControlClientTimeout <= 0 {
+			return fmt.Errorf("config: GATEWAY_CONTROL_TIMEOUT must be positive, got %v", c.ControlClientTimeout)
 		}
 	}
 
