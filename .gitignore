@@ -43,3 +43,4 @@ bin/
 *.test
 .vscode/
 .idea/
+node_modules/
