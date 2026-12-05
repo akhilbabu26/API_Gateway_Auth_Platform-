@@ -110,15 +110,14 @@ func TestDeviceEndpoints(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewReader(body))
 	req.Header.Set("X-Tenant-ID", tenantID.String())
 	req.Header.Set("X-Service-Auth", "Bearer "+tok)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	code, _, respBody := mustTestRequest(t, r, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on register, got %d: %s", rec.Code, rec.Body.String())
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 on register, got %d: %s", code, string(respBody))
 	}
 
 	var regResp service.RegisterDeviceResult
-	if err := json.Unmarshal(rec.Body.Bytes(), &regResp); err != nil {
+	if err := json.Unmarshal(respBody, &regResp); err != nil {
 		t.Fatalf("decode register response: %v", err)
 	}
 	if regResp.Device == nil || regResp.Device.DeviceID == uuid.Nil {
@@ -129,11 +128,10 @@ func TestDeviceEndpoints(t *testing.T) {
 	reqGet := httptest.NewRequest(http.MethodGet, "/v1/devices/"+regResp.Device.DeviceID.String(), nil)
 	reqGet.Header.Set("X-Tenant-ID", tenantID.String())
 	reqGet.Header.Set("X-Service-Auth", "Bearer "+tok)
-	recGet := httptest.NewRecorder()
-	r.ServeHTTP(recGet, reqGet)
+	getCode, _, _ := mustTestRequest(t, r, reqGet)
 
-	if recGet.Code != http.StatusOK {
-		t.Fatalf("expected 200 on get device, got %d", recGet.Code)
+	if getCode != http.StatusOK {
+		t.Fatalf("expected 200 on get device, got %d", getCode)
 	}
 
 	// 3. Cross-tenant GET returns 404
@@ -141,10 +139,18 @@ func TestDeviceEndpoints(t *testing.T) {
 	reqCross := httptest.NewRequest(http.MethodGet, "/v1/devices/"+regResp.Device.DeviceID.String(), nil)
 	reqCross.Header.Set("X-Tenant-ID", otherTenant.String())
 	reqCross.Header.Set("X-Service-Auth", "Bearer "+otherTok)
-	recCross := httptest.NewRecorder()
-	r.ServeHTTP(recCross, reqCross)
+	crossCode, _, _ := mustTestRequest(t, r, reqCross)
 
-	if recCross.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 on cross-tenant device lookup, got %d", recCross.Code)
+	if crossCode != http.StatusNotFound {
+		t.Fatalf("expected 404 on cross-tenant device lookup, got %d", crossCode)
+	}
+
+	// 4. Invalid deviceId path param returns 400
+	reqBadID := httptest.NewRequest(http.MethodGet, "/v1/devices/not-a-uuid", nil)
+	reqBadID.Header.Set("X-Tenant-ID", tenantID.String())
+	reqBadID.Header.Set("X-Service-Auth", "Bearer "+tok)
+	badCode, _, _ := mustTestRequest(t, r, reqBadID)
+	if badCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid deviceId, got %d", badCode)
 	}
 }

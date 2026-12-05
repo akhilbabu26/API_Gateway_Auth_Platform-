@@ -2,12 +2,11 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"platform/jwt"
 	"strings"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -36,67 +35,55 @@ type errorResponse struct {
 	Message string `json:"message"`
 }
 
-func writeUnauthorized(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(errorResponse{
+func writeUnauthorized(c *fiber.Ctx, message string) error {
+	return c.Status(fiber.StatusUnauthorized).JSON(errorResponse{
 		Error:   "Unauthorized",
 		Message: message,
 	})
 }
 
-// JWTAuth returns an HTTP middleware that extracts and validates a Bearer access token
+// JWTAuth returns a Fiber middleware that extracts and validates a Bearer access token
 // using the provided platform/jwt.TokenManager and verifies the expected issuer and required claims.
-func JWTAuth(tm *jwt.TokenManager, expectedIssuer string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-			if authHeader == "" {
-				writeUnauthorized(w, "missing authorization header")
-				return
-			}
+func JWTAuth(tm *jwt.TokenManager, expectedIssuer string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		authHeader := strings.TrimSpace(c.Get("Authorization"))
+		if authHeader == "" {
+			return writeUnauthorized(c, "missing authorization header")
+		}
 
-			parts := strings.SplitN(authHeader, " ", 2)
-			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				writeUnauthorized(w, "invalid authorization header format: must be 'Bearer <token>'")
-				return
-			}
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			return writeUnauthorized(c, "invalid authorization header format: must be 'Bearer <token>'")
+		}
 
-			tokenStr := strings.TrimSpace(parts[1])
-			if tokenStr == "" {
-				writeUnauthorized(w, "token is empty")
-				return
-			}
+		tokenStr := strings.TrimSpace(parts[1])
+		if tokenStr == "" {
+			return writeUnauthorized(c, "token is empty")
+		}
 
-			claims, err := tm.ValidateAccessToken(tokenStr)
-			if err != nil {
-				if errors.Is(err, jwt.ErrExpiredToken) {
-					writeUnauthorized(w, "access token has expired")
-					return
-				}
-				writeUnauthorized(w, "invalid or tampered access token")
-				return
+		claims, err := tm.ValidateAccessToken(tokenStr)
+		if err != nil {
+			if errors.Is(err, jwt.ErrExpiredToken) {
+				return writeUnauthorized(c, "access token has expired")
 			}
+			return writeUnauthorized(c, "invalid or tampered access token")
+		}
 
-			// Validate expected issuer defensively
-			if expectedIssuer != "" && claims.Issuer != expectedIssuer {
-				writeUnauthorized(w, "invalid token issuer")
-				return
-			}
+		// Validate expected issuer defensively
+		if expectedIssuer != "" && claims.Issuer != expectedIssuer {
+			return writeUnauthorized(c, "invalid token issuer")
+		}
 
-			// Validate essential identity claims
-			if claims.UserID == uuid.Nil {
-				writeUnauthorized(w, "invalid token: missing or zero user id")
-				return
-			}
-			if claims.TenantID == uuid.Nil {
-				writeUnauthorized(w, "invalid token: missing or zero tenant id")
-				return
-			}
+		// Validate essential identity claims
+		if claims.UserID == uuid.Nil {
+			return writeUnauthorized(c, "invalid token: missing or zero user id")
+		}
+		if claims.TenantID == uuid.Nil {
+			return writeUnauthorized(c, "invalid token: missing or zero tenant id")
+		}
 
-			// Attach validated claims to request context
-			ctx := ContextWithClaims(r.Context(), claims)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+		// Attach validated claims to request context
+		c.SetUserContext(ContextWithClaims(c.UserContext(), claims))
+		return c.Next()
 	}
 }

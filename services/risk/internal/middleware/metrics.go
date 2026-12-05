@@ -7,7 +7,8 @@ import (
 
 	"risk/internal/model"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -15,12 +16,12 @@ import (
 // Metrics holds Prometheus collectors for the Device Risk Engine.
 // Notice tenant_id is intentionally omitted from labels to prevent unbounded cardinality.
 type Metrics struct {
-	registry         *prometheus.Registry
-	httpRequests     *prometheus.CounterVec
-	evalDuration     prometheus.Histogram
-	decisionsTotal   *prometheus.CounterVec
-	rulesTriggered   *prometheus.CounterVec
-	degradedEvals    prometheus.Counter
+	registry       *prometheus.Registry
+	httpRequests   *prometheus.CounterVec
+	evalDuration   prometheus.Histogram
+	decisionsTotal *prometheus.CounterVec
+	rulesTriggered *prometheus.CounterVec
+	degradedEvals  prometheus.Counter
 }
 
 // NewMetrics creates and registers Prometheus metrics on an isolated registry.
@@ -70,28 +71,25 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
+// FiberHandler returns the Prometheus /metrics handler adapted for Fiber.
+func (m *Metrics) FiberHandler() fiber.Handler {
+	return adaptor.HTTPHandler(m.Handler())
 }
 
-func (sr *statusRecorder) WriteHeader(code int) {
-	sr.status = code
-	sr.ResponseWriter.WriteHeader(code)
-}
+// HTTPMiddleware records HTTP request counts using Fiber route patterns.
+func (m *Metrics) HTTPMiddleware(c *fiber.Ctx) error {
+	err := c.Next()
 
-// HTTPMiddleware records HTTP request counts using Chi route patterns.
-func (m *Metrics) HTTPMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-
-		routePattern := r.URL.Path
-		if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.RoutePattern() != "" {
-			routePattern = rctx.RoutePattern()
-		}
-		m.httpRequests.WithLabelValues(r.Method, routePattern, strconv.Itoa(rec.status)).Inc()
-	})
+	routePattern := c.Path()
+	if route := c.Route(); route != nil && route.Path != "" {
+		routePattern = route.Path
+	}
+	status := c.Response().StatusCode()
+	if status == 0 {
+		status = fiber.StatusOK
+	}
+	m.httpRequests.WithLabelValues(c.Method(), routePattern, strconv.Itoa(status)).Inc()
+	return err
 }
 
 // RecordEvaluation records domain-level evaluation latency, decisions, and triggered rules.

@@ -5,13 +5,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"platform/jwt"
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -48,26 +47,23 @@ func APIKeyFromContext(ctx context.Context) (*APIKeyPrincipal, bool) {
 	return p, ok && p != nil
 }
 
-func writeForbidden(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(errorResponse{
+func writeForbidden(c *fiber.Ctx, message string) error {
+	return c.Status(fiber.StatusForbidden).JSON(errorResponse{
 		Error:   "Forbidden",
 		Message: message,
 	})
 }
 
 // AuthenticateDynamicRoute enforces per-route authentication ("none", "jwt", "api_key", "jwt_or_api_key")
-// and binds the authenticated identity to the request context. It rejects cross-tenant JWTs with 403.
+// and binds the authenticated identity to c.UserContext(). It rejects cross-tenant JWTs with 403.
 func AuthenticateDynamicRoute(
-	w http.ResponseWriter,
-	r *http.Request,
+	c *fiber.Ctx,
 	authMode string,
 	expectedTenantID uuid.UUID,
 	tm *jwt.TokenManager,
 	expectedIssuer string,
 	apiKeys []APIKeyRecord,
-) (*http.Request, bool) {
+) (bool, error) {
 	mode := strings.ToLower(strings.TrimSpace(authMode))
 	if mode == "" {
 		mode = "jwt"
@@ -75,81 +71,77 @@ func AuthenticateDynamicRoute(
 
 	switch mode {
 	case "none":
-		return r, true
+		return true, nil
 
 	case "jwt":
-		claims, status, msg := validateBearerJWT(r, tm, expectedIssuer, expectedTenantID)
+		claims, status, msg := validateBearerJWT(c, tm, expectedIssuer, expectedTenantID)
 		if status != 0 {
-			if status == http.StatusForbidden {
-				writeForbidden(w, msg)
-			} else {
-				writeUnauthorized(w, msg)
+			if status == fiber.StatusForbidden {
+				return false, writeForbidden(c, msg)
 			}
-			return r, false
+			return false, writeUnauthorized(c, msg)
 		}
-		return r.WithContext(ContextWithClaims(r.Context(), claims)), true
+		c.SetUserContext(ContextWithClaims(c.UserContext(), claims))
+		return true, nil
 
 	case "api_key":
-		principal, msg := validateAPIKey(r, expectedTenantID, apiKeys)
+		principal, msg := validateAPIKey(c, expectedTenantID, apiKeys)
 		if principal == nil {
-			writeUnauthorized(w, msg)
-			return r, false
+			return false, writeUnauthorized(c, msg)
 		}
-		return r.WithContext(ContextWithAPIKey(r.Context(), principal)), true
+		c.SetUserContext(ContextWithAPIKey(c.UserContext(), principal))
+		return true, nil
 
 	case "jwt_or_api_key":
-		if hasBearerHeader(r) {
-			claims, status, msg := validateBearerJWT(r, tm, expectedIssuer, expectedTenantID)
+		if hasBearerHeader(c) {
+			claims, status, msg := validateBearerJWT(c, tm, expectedIssuer, expectedTenantID)
 			if status == 0 {
-				return r.WithContext(ContextWithClaims(r.Context(), claims)), true
+				c.SetUserContext(ContextWithClaims(c.UserContext(), claims))
+				return true, nil
 			}
-			if status == http.StatusForbidden {
-				writeForbidden(w, msg)
-				return r, false
+			if status == fiber.StatusForbidden {
+				return false, writeForbidden(c, msg)
 			}
 			// If Bearer was explicitly provided and invalid, do not silently fall back unless API key is also provided.
-			if !hasAPIKeyHeader(r) {
-				writeUnauthorized(w, msg)
-				return r, false
+			if !hasAPIKeyHeader(c) {
+				return false, writeUnauthorized(c, msg)
 			}
 		}
-		if hasAPIKeyHeader(r) {
-			principal, msg := validateAPIKey(r, expectedTenantID, apiKeys)
+		if hasAPIKeyHeader(c) {
+			principal, msg := validateAPIKey(c, expectedTenantID, apiKeys)
 			if principal != nil {
-				return r.WithContext(ContextWithAPIKey(r.Context(), principal)), true
+				c.SetUserContext(ContextWithAPIKey(c.UserContext(), principal))
+				return true, nil
 			}
-			writeUnauthorized(w, msg)
-			return r, false
+			return false, writeUnauthorized(c, msg)
 		}
-		writeUnauthorized(w, "missing authentication credentials (Bearer JWT or API key required)")
-		return r, false
+		return false, writeUnauthorized(c, "missing authentication credentials (Bearer JWT or API key required)")
 
 	default:
-		writeUnauthorized(w, "unsupported route authentication mode")
-		return r, false
+		return false, writeUnauthorized(c, "unsupported route authentication mode")
 	}
 }
 
-func hasBearerHeader(r *http.Request) bool {
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+func hasBearerHeader(c *fiber.Ctx) bool {
+	authHeader := strings.TrimSpace(c.Get("Authorization"))
 	parts := strings.SplitN(authHeader, " ", 2)
 	return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
 }
 
-func hasAPIKeyHeader(r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("X-API-Key")) != "" {
+func hasAPIKeyHeader(c *fiber.Ctx) bool {
+	if strings.TrimSpace(c.Get("X-API-Key")) != "" {
 		return true
 	}
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	authHeader := strings.TrimSpace(c.Get("Authorization"))
 	parts := strings.SplitN(authHeader, " ", 2)
 	return len(parts) == 2 && strings.EqualFold(parts[0], "ApiKey")
 }
 
-func extractRawAPIKey(r *http.Request) string {
-	if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" {
+func extractRawAPIKey(c *fiber.Ctx) string {
+	if key := strings.TrimSpace(c.Get("X-API-Key")); key != "" {
 		return key
 	}
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	authHeader := strings.TrimSpace(c.Get("Authorization"))
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) == 2 && strings.EqualFold(parts[0], "ApiKey") {
 		return strings.TrimSpace(parts[1])
@@ -157,45 +149,45 @@ func extractRawAPIKey(r *http.Request) string {
 	return ""
 }
 
-func validateBearerJWT(r *http.Request, tm *jwt.TokenManager, expectedIssuer string, expectedTenantID uuid.UUID) (*jwt.Claims, int, string) {
+func validateBearerJWT(c *fiber.Ctx, tm *jwt.TokenManager, expectedIssuer string, expectedTenantID uuid.UUID) (*jwt.Claims, int, string) {
 	if tm == nil {
-		return nil, http.StatusUnauthorized, "jwt authenticator not configured"
+		return nil, fiber.StatusUnauthorized, "jwt authenticator not configured"
 	}
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	authHeader := strings.TrimSpace(c.Get("Authorization"))
 	if authHeader == "" {
-		return nil, http.StatusUnauthorized, "missing authorization header"
+		return nil, fiber.StatusUnauthorized, "missing authorization header"
 	}
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return nil, http.StatusUnauthorized, "invalid authorization header format: must be 'Bearer <token>'"
+		return nil, fiber.StatusUnauthorized, "invalid authorization header format: must be 'Bearer <token>'"
 	}
 	tokenStr := strings.TrimSpace(parts[1])
 	if tokenStr == "" {
-		return nil, http.StatusUnauthorized, "token is empty"
+		return nil, fiber.StatusUnauthorized, "token is empty"
 	}
 
 	claims, err := tm.ValidateAccessToken(tokenStr)
 	if err != nil {
 		if errors.Is(err, jwt.ErrExpiredToken) {
-			return nil, http.StatusUnauthorized, "access token has expired"
+			return nil, fiber.StatusUnauthorized, "access token has expired"
 		}
-		return nil, http.StatusUnauthorized, "invalid or tampered access token"
+		return nil, fiber.StatusUnauthorized, "invalid or tampered access token"
 	}
 
 	if expectedIssuer != "" && claims.Issuer != expectedIssuer {
-		return nil, http.StatusUnauthorized, "invalid token issuer"
+		return nil, fiber.StatusUnauthorized, "invalid token issuer"
 	}
 	if claims.UserID == uuid.Nil || claims.TenantID == uuid.Nil {
-		return nil, http.StatusUnauthorized, "invalid token: missing user or tenant id"
+		return nil, fiber.StatusUnauthorized, "invalid token: missing user or tenant id"
 	}
 	if expectedTenantID != uuid.Nil && claims.TenantID != expectedTenantID {
-		return nil, http.StatusForbidden, "token tenant does not match route tenant"
+		return nil, fiber.StatusForbidden, "token tenant does not match route tenant"
 	}
 	return claims, 0, ""
 }
 
-func validateAPIKey(r *http.Request, expectedTenantID uuid.UUID, apiKeys []APIKeyRecord) (*APIKeyPrincipal, string) {
-	rawKey := extractRawAPIKey(r)
+func validateAPIKey(c *fiber.Ctx, expectedTenantID uuid.UUID, apiKeys []APIKeyRecord) (*APIKeyPrincipal, string) {
+	rawKey := extractRawAPIKey(c)
 	if rawKey == "" {
 		return nil, "missing api key"
 	}

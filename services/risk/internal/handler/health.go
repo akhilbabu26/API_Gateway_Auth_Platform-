@@ -2,8 +2,9 @@ package handler
 
 import (
 	"context"
-	"net/http"
 	"time"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 // DBPinger abstracts database readiness checks for testability.
@@ -35,8 +36,8 @@ func NewHealthHandler(db DBPinger, redis RedisPinger, appEnv string, strictRedis
 }
 
 // Liveness (/healthz) returns 200 OK if the HTTP process is alive.
-func (h *HealthHandler) Liveness(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{
+func (h *HealthHandler) Liveness(c *fiber.Ctx) error {
+	return writeJSON(c, fiber.StatusOK, fiber.Map{
 		"status":  "ok",
 		"service": "risk-engine",
 		"env":     h.appEnv,
@@ -44,27 +45,25 @@ func (h *HealthHandler) Liveness(w http.ResponseWriter, r *http.Request) {
 }
 
 // Readiness (/readyz) verifies PostgreSQL (required) and Redis (degraded or required).
-func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+func (h *HealthHandler) Readiness(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 	defer cancel()
 
 	if h.db == nil || h.db.Ping(ctx) != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		return writeJSON(c, fiber.StatusServiceUnavailable, fiber.Map{
 			"status":   "unavailable",
 			"database": "down",
 		})
-		return
 	}
 
 	redisStatus := "up"
 	if h.redis == nil || h.redis.Ping(ctx) != nil {
 		if h.strictRedis {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			return writeJSON(c, fiber.StatusServiceUnavailable, fiber.Map{
 				"status":   "unavailable",
 				"database": "up",
 				"redis":    "down",
 			})
-			return
 		}
 		redisStatus = "degraded"
 	}
@@ -74,7 +73,7 @@ func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 		overall = "degraded"
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{
+	return writeJSON(c, fiber.StatusOK, fiber.Map{
 		"status":   overall,
 		"database": "up",
 		"redis":    redisStatus,

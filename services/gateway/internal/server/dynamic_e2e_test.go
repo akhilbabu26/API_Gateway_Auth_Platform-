@@ -211,7 +211,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	}
 	snaps := &e2eSnapshots{snaps: map[uuid.UUID]*routing.TenantSnapshot{tenantA: snapA, tenantB: snapB}}
 	resolver := routing.NewTenantResolver(dir, tm, "apigateway-auth-service", time.Minute)
-	dispatcher := routing.NewDynamicDispatcher(resolver, snaps, tm, "apigateway-auth-service", dynRL(dynRG(dynProxy)))
+	dispatcher := routing.NewDynamicDispatcher(resolver, snaps, tm, "apigateway-auth-service", nil)
 
 	cfg := &config.Config{
 		AppEnv:             "test",
@@ -231,7 +231,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	srv, err := NewServer(cfg,
 		WithTokenManager(tm),
 		WithCircuitBreakerManager(cbMgr),
-		WithDynamicHandler(dispatcher),
+		WithDynamicHandler(dispatcher.Handle, dynRL, dynRG, dynProxy.FiberHandler()),
 	)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -239,21 +239,18 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	router := srv.Router()
 
 	// A. Regression: /healthz and /api/v1/auth/login stay on platform routes.
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/healthz", nil))
+	rec := doRouterTest(t, router, httptest.NewRequest(http.MethodGet, "http://acme.example.com/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for /healthz, got %d", rec.Code)
 	}
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://acme.example.com/api/v1/auth/login", nil))
+	rec = doRouterTest(t, router, httptest.NewRequest(http.MethodPost, "http://acme.example.com/api/v1/auth/login", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "auth:/auth/login" {
 		t.Fatalf("expected platform auth proxy, got %d (%q)", rec.Code, rec.Body.String())
 	}
 
 	// B. Per-route RiskGuard disabled (/api/products) + Rate Limit (2 req/window -> 3rd returns 429).
 	for i := 0; i < 2; i++ {
-		rec = httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/products", nil))
+		rec = doRouterTest(t, router, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/products", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("product req %d expected 200, got %d", i+1, rec.Code)
 		}
@@ -261,8 +258,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	if riskEval.calls.Load() != 0 {
 		t.Fatalf("expected 0 risk calls for risk_enabled=false route, got %d", riskEval.calls.Load())
 	}
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/products", nil))
+	rec = doRouterTest(t, router, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/products", nil))
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 on 3rd request, got %d", rec.Code)
 	}
@@ -271,8 +267,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	tokB, _ := tm.GenerateAccessToken(uuid.New(), tenantB, "member", nil)
 	reqCross := httptest.NewRequest(http.MethodPost, "http://acme.example.com/api/payments", nil)
 	reqCross.Header.Set("Authorization", "Bearer "+tokB)
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, reqCross)
+	rec = doRouterTest(t, router, reqCross)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for cross-tenant JWT, got %d", rec.Code)
 	}
@@ -284,8 +279,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	reqPay.Header.Set("X-Tenant-ID", tenantB.String())
 	reqPay.Header.Set("X-User-ID", uuid.NewString())
 	reqPay.Header.Set("X-Risk-Tier", "SPOOFED")
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, reqPay)
+	rec = doRouterTest(t, router, reqPay)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for Tenant A payment, got %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -298,8 +292,7 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	riskEval.err = errors.New("risk engine down")
 	reqFail := httptest.NewRequest(http.MethodPost, "http://acme.example.com/api/payments", nil)
 	reqFail.Header.Set("Authorization", "Bearer "+tokA)
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, reqFail)
+	rec = doRouterTest(t, router, reqFail)
 	if rec.Code != http.StatusServiceUnavailable || tenantAHits.Load() != hitsBefore {
 		t.Fatalf("expected 503 and no upstream call on fail-closed outage, got %d", rec.Code)
 	}
@@ -307,15 +300,13 @@ func TestPhase8_DynamicGatewayE2E_RegressionSecurityMultiTenantAndResilience(t *
 	// F. Tenant B via /t/beta/orders/42 with API key and RewritePath.
 	reqB := httptest.NewRequest(http.MethodGet, "http://gateway.local/t/beta/orders/42", nil)
 	reqB.Header.Set("X-API-Key", rawAPIKeyB)
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, reqB)
+	rec = doRouterTest(t, router, reqB)
 	if rec.Code != http.StatusOK || rec.Body.String() != "tenant-b:/internal/orders/42:"+tenantB.String() {
 		t.Fatalf("unexpected Tenant B response: %d %q", rec.Code, rec.Body.String())
 	}
 
 	// G. SSRF protection blocks untrusted upstream targeting 127.0.0.1.
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/ssrf", nil))
+	rec = doRouterTest(t, router, httptest.NewRequest(http.MethodGet, "http://acme.example.com/api/ssrf", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502 SSRF block for untrusted 127.0.0.1 target, got %d", rec.Code)
 	}

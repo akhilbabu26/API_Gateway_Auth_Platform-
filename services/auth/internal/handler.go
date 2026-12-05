@@ -1,10 +1,11 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -62,18 +63,20 @@ type ErrorResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-func writeJSON(w http.ResponseWriter, status int, data interface{}) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+func writeJSON(c *fiber.Ctx, status int, data interface{}) error {
+	return c.Status(status).JSON(data)
 }
 
-func writeError(w http.ResponseWriter, status int, errMessage string) {
-	writeJSON(w, status, ErrorResponse{Error: errMessage})
+func writeError(c *fiber.Ctx, status int, errMessage string) error {
+	return writeJSON(c, status, ErrorResponse{Error: errMessage})
 }
 
-func extractTenantID(r *http.Request) (uuid.UUID, error) {
-	raw := r.Header.Get("X-Tenant-ID")
+func decodeJSON(c *fiber.Ctx, dst interface{}) error {
+	return json.NewDecoder(bytes.NewReader(c.Body())).Decode(dst)
+}
+
+func extractTenantID(c *fiber.Ctx) (uuid.UUID, error) {
+	raw := c.Get("X-Tenant-ID")
 	if raw == "" {
 		return uuid.Nil, errors.New("missing X-Tenant-ID header")
 	}
@@ -84,203 +87,172 @@ func extractTenantID(r *http.Request) (uuid.UUID, error) {
 	return tenantID, nil
 }
 
-func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) Register(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req RegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
+	if err := decodeJSON(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "invalid request body")
 	}
 
-	user, err := h.service.Register(r.Context(), tenantID, req.Email, req.Password)
+	user, err := h.service.Register(c.UserContext(), tenantID, req.Email, req.Password)
 	if err != nil {
 		if errors.Is(err, ErrUserAlreadyExists) {
-			writeError(w, http.StatusConflict, "user with this email already exists")
-			return
+			return writeError(c, fiber.StatusConflict, "user with this email already exists")
 		}
 		if errors.Is(err, ErrInvalidEmail) || errors.Is(err, ErrPasswordTooShort) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+			return writeError(c, fiber.StatusBadRequest, err.Error())
 		}
 		if errors.Is(err, ErrTenantNotFound) {
-			writeError(w, http.StatusNotFound, "tenant not found")
-			return
+			return writeError(c, fiber.StatusNotFound, "tenant not found")
 		}
-		writeError(w, http.StatusInternalServerError, "failed to register user")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "failed to register user")
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	return writeJSON(c, fiber.StatusCreated, fiber.Map{
 		"user":    user,
 		"message": "verification code sent to your email",
 	})
 }
 
-func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) VerifyEmail(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req VerifyEmailRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Code == "" {
-		writeError(w, http.StatusBadRequest, "invalid request: email and code required")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.Email == "" || req.Code == "" {
+		return writeError(c, fiber.StatusBadRequest, "invalid request: email and code required")
 	}
 
-	tokenPair, err := h.service.VerifyEmail(r.Context(), tenantID, req.Email, req.Code)
+	tokenPair, err := h.service.VerifyEmail(c.UserContext(), tenantID, req.Email, req.Code)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
-	writeJSON(w, http.StatusOK, tokenPair)
+	return writeJSON(c, fiber.StatusOK, tokenPair)
 }
 
-func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) ResendVerification(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req ResendVerificationRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" {
-		writeError(w, http.StatusBadRequest, "email is required")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.Email == "" {
+		return writeError(c, fiber.StatusBadRequest, "email is required")
 	}
 
-	if err := h.service.ResendVerificationCode(r.Context(), tenantID, req.Email); err != nil {
+	if err := h.service.ResendVerificationCode(c.UserContext(), tenantID, req.Email); err != nil {
 		if errors.Is(err, ErrAlreadyVerified) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+			return writeError(c, fiber.StatusBadRequest, err.Error())
 		}
-		writeError(w, http.StatusInternalServerError, "failed to resend verification code")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "failed to resend verification code")
 	}
 
-	writeJSON(w, http.StatusOK, GenericResponse{Message: "if the account exists and is unverified, a new code has been sent"})
+	return writeJSON(c, fiber.StatusOK, GenericResponse{Message: "if the account exists and is unverified, a new code has been sent"})
 }
 
-func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) ForgotPassword(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req ForgotPasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" {
-		writeError(w, http.StatusBadRequest, "email is required")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.Email == "" {
+		return writeError(c, fiber.StatusBadRequest, "email is required")
 	}
 
-	_ = h.service.ForgotPassword(r.Context(), tenantID, req.Email)
-	writeJSON(w, http.StatusOK, GenericResponse{Message: "if an active account exists with that email, a password reset code has been sent"})
+	_ = h.service.ForgotPassword(c.UserContext(), tenantID, req.Email)
+	return writeJSON(c, fiber.StatusOK, GenericResponse{Message: "if an active account exists with that email, a password reset code has been sent"})
 }
 
-func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) ResetPassword(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req ResetPasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Code == "" || req.NewPassword == "" {
-		writeError(w, http.StatusBadRequest, "email, code, and new_password are required")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.Email == "" || req.Code == "" || req.NewPassword == "" {
+		return writeError(c, fiber.StatusBadRequest, "email, code, and new_password are required")
 	}
 
-	if err := h.service.ResetPassword(r.Context(), tenantID, req.Email, req.Code, req.NewPassword); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if err := h.service.ResetPassword(c.UserContext(), tenantID, req.Email, req.Code, req.NewPassword); err != nil {
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
-	writeJSON(w, http.StatusOK, GenericResponse{Message: "password reset successfully; all active sessions revoked"})
+	return writeJSON(c, fiber.StatusOK, GenericResponse{Message: "password reset successfully; all active sessions revoked"})
 }
 
-func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) Login(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
+	if err := decodeJSON(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "invalid request body")
 	}
 
-	tokenPair, err := h.service.Login(r.Context(), tenantID, req.Email, req.Password)
+	tokenPair, err := h.service.Login(c.UserContext(), tenantID, req.Email, req.Password)
 	if err != nil {
 		if errors.Is(err, ErrUnverifiedAccount) {
-			writeError(w, http.StatusForbidden, "account pending verification: please verify your email first")
-			return
+			return writeError(c, fiber.StatusForbidden, "account pending verification: please verify your email first")
 		}
 		if errors.Is(err, ErrInvalidCredentials) {
-			writeError(w, http.StatusUnauthorized, "invalid email or password")
-			return
+			return writeError(c, fiber.StatusUnauthorized, "invalid email or password")
 		}
 		if errors.Is(err, ErrAccountSuspended) {
-			writeError(w, http.StatusForbidden, "account suspended")
-			return
+			return writeError(c, fiber.StatusForbidden, "account suspended")
 		}
-		writeError(w, http.StatusInternalServerError, "login failed")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "login failed")
 	}
 
-	writeJSON(w, http.StatusOK, tokenPair)
+	return writeJSON(c, fiber.StatusOK, tokenPair)
 }
 
-func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := extractTenantID(r)
+func (h *Handler) Refresh(c *fiber.Ctx) error {
+	tenantID, err := extractTenantID(c)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return writeError(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	var req RefreshRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
-		writeError(w, http.StatusBadRequest, "missing refresh_token")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.RefreshToken == "" {
+		return writeError(c, fiber.StatusBadRequest, "missing refresh_token")
 	}
 
-	tokenPair, err := h.service.RefreshToken(r.Context(), tenantID, req.RefreshToken)
+	tokenPair, err := h.service.RefreshToken(c.UserContext(), tenantID, req.RefreshToken)
 	if err != nil {
 		if errors.Is(err, ErrTokenReplayDetected) {
-			writeError(w, http.StatusUnauthorized, "token replay detected: all sessions revoked")
-			return
+			return writeError(c, fiber.StatusUnauthorized, "token replay detected: all sessions revoked")
 		}
 		if errors.Is(err, ErrRefreshTokenExpired) || errors.Is(err, ErrInvalidCredentials) {
-			writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
-			return
+			return writeError(c, fiber.StatusUnauthorized, "invalid or expired refresh token")
 		}
-		writeError(w, http.StatusInternalServerError, "failed to refresh token")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "failed to refresh token")
 	}
 
-	writeJSON(w, http.StatusOK, tokenPair)
+	return writeJSON(c, fiber.StatusOK, tokenPair)
 }
 
-func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Logout(c *fiber.Ctx) error {
 	var req LogoutRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
-		writeError(w, http.StatusBadRequest, "missing refresh_token")
-		return
+	if err := decodeJSON(c, &req); err != nil || req.RefreshToken == "" {
+		return writeError(c, fiber.StatusBadRequest, "missing refresh_token")
 	}
 
-	if err := h.service.Logout(r.Context(), req.RefreshToken); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to logout")
-		return
+	if err := h.service.Logout(c.UserContext(), req.RefreshToken); err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "failed to logout")
 	}
 
-	w.WriteHeader(http.StatusNoContent)
+	return c.SendStatus(fiber.StatusNoContent)
 }

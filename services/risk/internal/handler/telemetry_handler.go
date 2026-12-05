@@ -1,15 +1,14 @@
 package handler
 
 import (
-	"encoding/json"
 	"net"
-	"net/http"
 	"net/netip"
 	"strings"
 
 	"risk/internal/middleware"
 	"risk/internal/service"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -43,25 +42,21 @@ type ingestTelemetryRequest struct {
 
 // Ingest handles POST /v1/telemetry.
 // client_ip is never accepted from the JSON body; it is extracted from trusted Gateway headers.
-func (h *TelemetryHandler) Ingest(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *TelemetryHandler) Ingest(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
 	var req ingestTelemetryRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
-		return
+	if err := decodeStrictJSON(c, 64*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 
-	clientIP := extractTrustedClientIP(r)
-	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	clientIP := extractTrustedClientIP(c)
+	idemKey := strings.TrimSpace(c.Get("Idempotency-Key"))
 
-	res, err := h.svc.Ingest(r.Context(), tenantID, service.IngestTelemetryInput{
+	res, err := h.svc.Ingest(c.UserContext(), tenantID, service.IngestTelemetryInput{
 		DeviceID:       req.DeviceID,
 		UserID:         req.UserID,
 		IdempotencyKey: idemKey,
@@ -79,29 +74,28 @@ func (h *TelemetryHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
 	if res.Replayed {
-		w.Header().Set("X-Idempotent-Replay", "true")
+		c.Set("X-Idempotent-Replay", "true")
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func extractTrustedClientIP(r *http.Request) *netip.Addr {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+func extractTrustedClientIP(c *fiber.Ctx) *netip.Addr {
+	if xff := strings.TrimSpace(c.Get("X-Forwarded-For")); xff != "" {
 		first := strings.TrimSpace(strings.Split(xff, ",")[0])
 		if addr, err := parseIPOnly(first); err == nil {
 			return &addr
 		}
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+	if xri := strings.TrimSpace(c.Get("X-Real-IP")); xri != "" {
 		if addr, err := parseIPOnly(xri); err == nil {
 			return &addr
 		}
 	}
-	if addr, err := parseIPOnly(r.RemoteAddr); err == nil {
+	if addr, err := parseIPOnly(c.Context().RemoteAddr().String()); err == nil {
 		return &addr
 	}
 	return nil

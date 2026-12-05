@@ -1,14 +1,11 @@
 package handler
 
 import (
-	"encoding/json"
-	"net/http"
-
 	"risk/internal/engine"
 	"risk/internal/middleware"
 	"risk/internal/service"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 )
 
 // RuleHandler exposes admin endpoints for managing immutably versioned risk rules.
@@ -41,22 +38,18 @@ type setRuleStatusRequest struct {
 }
 
 // Create handles POST /v1/rules.
-func (h *RuleHandler) Create(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *RuleHandler) Create(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
 	var req createRuleRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid or oversized rule payload")
-		return
+	if err := decodeStrictJSON(c, 64*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid or oversized rule payload")
 	}
 
-	rule, err := h.svc.CreateRule(r.Context(), tenantID, service.UpsertRuleInput{
+	rule, err := h.svc.CreateRule(c.UserContext(), tenantID, service.UpsertRuleInput{
 		Code:      req.Code,
 		Name:      req.Name,
 		Priority:  req.Priority,
@@ -64,31 +57,26 @@ func (h *RuleHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Condition: req.Condition,
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusCreated, rule)
+	return writeJSON(c, fiber.StatusCreated, rule)
 }
 
-// PublishNewVersion handles PUT /v1/rules/{code}.
-func (h *RuleHandler) PublishNewVersion(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+// PublishNewVersion handles PUT /v1/rules/:code.
+func (h *RuleHandler) PublishNewVersion(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	code := chi.URLParam(r, "code")
+	code := c.Params("code")
 	var req updateRuleRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid or oversized rule payload")
-		return
+	if err := decodeStrictJSON(c, 64*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid or oversized rule payload")
 	}
 
-	rule, err := h.svc.PublishNewVersion(r.Context(), tenantID, service.UpsertRuleInput{
+	rule, err := h.svc.PublishNewVersion(c.UserContext(), tenantID, service.UpsertRuleInput{
 		Code:      code,
 		Name:      req.Name,
 		Priority:  req.Priority,
@@ -96,54 +84,46 @@ func (h *RuleHandler) PublishNewVersion(w http.ResponseWriter, r *http.Request) 
 		Condition: req.Condition,
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, rule)
+	return writeJSON(c, fiber.StatusOK, rule)
 }
 
-// SetStatus handles PATCH /v1/rules/{code}/status.
-func (h *RuleHandler) SetStatus(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+// SetStatus handles PATCH /v1/rules/:code/status.
+func (h *RuleHandler) SetStatus(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	code := chi.URLParam(r, "code")
+	code := c.Params("code")
 	var req setRuleStatusRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid status payload")
-		return
+	if err := decodeStrictJSON(c, 16*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid status payload")
 	}
 
-	if err := h.svc.SetRuleStatus(r.Context(), tenantID, code, req.IsEnabled); err != nil {
-		mapServiceError(w, err)
-		return
+	if err := h.svc.SetRuleStatus(c.UserContext(), tenantID, code, req.IsEnabled); err != nil {
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	return writeJSON(c, fiber.StatusOK, fiber.Map{
 		"code":       code,
 		"is_enabled": req.IsEnabled,
 	})
 }
 
 // List handles GET /v1/rules.
-func (h *RuleHandler) List(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *RuleHandler) List(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	rules, err := h.svc.ListPublishedRules(r.Context(), tenantID)
+	rules, err := h.svc.ListPublishedRules(c.UserContext(), tenantID)
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"rules": rules})
 }

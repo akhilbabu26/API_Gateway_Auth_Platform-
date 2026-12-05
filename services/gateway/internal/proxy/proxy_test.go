@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 )
 
@@ -276,7 +275,7 @@ func TestProxyGuaranteesGatewayRequestIDPrecedence(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/test", nil)
 	// Inject Gateway context RequestID using Chi middleware
-	req = req.WithContext(context.WithValue(req.Context(), middleware.RequestIDKey, "gateway-authoritative-id-456"))
+	req = req.WithContext(ContextWithRequestID(req.Context(), "gateway-authoritative-id-456"))
 	rec := httptest.NewRecorder()
 
 	rp.ServeHTTP(rec, req)
@@ -484,6 +483,71 @@ func TestProxyIdentityHeaderSanitizationAndInjection(t *testing.T) {
 		}
 		if val := receivedHeaders.Get("X-User-Roles"); val != "operator,viewer" {
 			t.Errorf("X-User-Roles = %q, want operator,viewer", val)
+		}
+	})
+}
+
+func TestPreserveClientTenantHeader(t *testing.T) {
+	var receivedHeaders http.Header
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	targetURL, _ := url.Parse(upstream.URL)
+	rp, err := NewReverseProxy(ProxyConfig{
+		TargetURL:                  targetURL,
+		PreserveClientTenantHeader: true,
+	})
+	if err != nil {
+		t.Fatalf("NewReverseProxy failed: %v", err)
+	}
+
+	t.Run("preserves client X-Tenant-ID on unauthenticated request while stripping other identity headers", func(t *testing.T) {
+		clientTenantID := uuid.New().String()
+		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+		req.Header.Set("X-Tenant-ID", clientTenantID)
+		req.Header.Set("X-User-ID", "spoofed-user")
+		req.Header.Set("X-User-Email", "spoofed@evil.com")
+		req.Header.Set("X-User-Roles", "admin")
+
+		rec := httptest.NewRecorder()
+		rp.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if got := receivedHeaders.Get("X-Tenant-ID"); got != clientTenantID {
+			t.Errorf("X-Tenant-ID = %q, want %q", got, clientTenantID)
+		}
+		for _, hdr := range []string{"X-User-ID", "X-User-Email", "X-User-Roles"} {
+			if got := receivedHeaders.Get(hdr); got != "" {
+				t.Errorf("expected %s to be stripped, got %q", hdr, got)
+			}
+		}
+	})
+
+	t.Run("authenticated JWT claims override client X-Tenant-ID", func(t *testing.T) {
+		genuineUserID := uuid.New()
+		genuineTenantID := uuid.New()
+		req := httptest.NewRequest(http.MethodGet, "/tenants/me", nil)
+		req.Header.Set("X-Tenant-ID", "spoofed-tenant")
+		req = req.WithContext(auth.ContextWithClaims(req.Context(), &jwt.Claims{
+			UserID:   genuineUserID,
+			TenantID: genuineTenantID,
+			Email:    "owner@acme.com",
+			Roles:    []string{"admin"},
+		}))
+
+		rec := httptest.NewRecorder()
+		rp.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if got := receivedHeaders.Get("X-Tenant-ID"); got != genuineTenantID.String() {
+			t.Errorf("X-Tenant-ID = %q, want %q", got, genuineTenantID.String())
 		}
 	})
 }

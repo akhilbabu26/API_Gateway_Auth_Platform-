@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -85,11 +84,17 @@ func main() {
 	defer pool.Close()
 	logger.Info("connected to postgresql")
 
-	if err := riskpg.RunMigrations(cfg.Base.DatabaseURL); err != nil {
-		logger.Error("fatal database migration failed", "error", err)
-		os.Exit(1)
+	if os.Getenv("RUN_MIGRATIONS_ON_STARTUP") != "false" {
+		migURL := os.Getenv("MIGRATION_DATABASE_URL")
+		if migURL == "" {
+			migURL = cfg.Base.DatabaseURL
+		}
+		if err := riskpg.RunMigrations(migURL); err != nil {
+			logger.Error("fatal database migration failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("database migrations executed successfully")
 	}
-	logger.Info("database migrations executed successfully")
 
 	var redisPinger handler.RedisPinger
 	rdb, err := platformredis.NewClient(cfg.Base.RedisURL)
@@ -128,7 +133,7 @@ func main() {
 	serviceAuth := riskmw.NewServiceAuthenticator(cfg.ServiceAuthSecret)
 
 	healthHandler := handler.NewHealthHandler(pool, redisPinger, cfg.Base.AppEnv, cfg.StrictRedisReadiness)
-	router := handler.NewRouter(handler.RouterConfig{
+	app := handler.NewRouter(handler.RouterConfig{
 		Health:             healthHandler,
 		Device:             deviceHandler,
 		Telemetry:          telemetryHandler,
@@ -141,19 +146,11 @@ func main() {
 		EvalTimeout:        cfg.EvalTimeout,
 	})
 
-	server := &http.Server{
-		Addr:              "0.0.0.0:" + cfg.Port,
-		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
+	addr := "0.0.0.0:" + cfg.Port
 	serverErr := make(chan error, 1)
 	go func() {
-		logger.Info("device risk engine listening", "addr", server.Addr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("device risk engine listening", "addr", addr)
+		if err := app.Listen(addr); err != nil {
 			serverErr <- err
 		}
 	}()
@@ -172,7 +169,7 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	if err := app.ShutdownWithContext(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 		os.Exit(1)
 	}

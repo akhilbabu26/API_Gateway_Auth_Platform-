@@ -30,13 +30,20 @@ services:
     ports: !reset []
     command: redis-server --save 60 1 --loglevel warning
 
+  db-migrator:
+    restart: "no"
+    ports: !reset []
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}}
+
   auth-service:
     restart: always
     ports: !reset []
     environment:
       APP_ENV: production
       AUTH_PORT: ${AUTH_PORT:-8081}
-      DATABASE_URL: postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      DATABASE_URL: ${RUNTIME_DATABASE_URL:-postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
       JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}
@@ -48,7 +55,8 @@ services:
     environment:
       APP_ENV: production
       RISK_PORT: ${RISK_PORT:-8082}
-      DATABASE_URL: postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      DATABASE_URL: ${RUNTIME_DATABASE_URL:-postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?error CORS_ALLOWED_ORIGINS required in production}
@@ -62,7 +70,8 @@ services:
     environment:
       APP_ENV: production
       CONTROL_PORT: ${CONTROL_PORT:-8083}
-      DATABASE_URL: postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      DATABASE_URL: ${RUNTIME_DATABASE_URL:-postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
       JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}

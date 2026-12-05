@@ -1,11 +1,10 @@
 package handler
 
 import (
-	"encoding/json"
-	"net/http"
-
 	"risk/internal/middleware"
 	"risk/internal/service"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 // PolicyHandler exposes admin endpoints for managing threshold-based route policies.
@@ -28,22 +27,18 @@ type upsertPolicyRequest struct {
 }
 
 // Publish handles PUT /v1/policies.
-func (h *PolicyHandler) Publish(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *PolicyHandler) Publish(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
 	var req upsertPolicyRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid or oversized policy payload")
-		return
+	if err := decodeStrictJSON(c, 32*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid or oversized policy payload")
 	}
 
-	pol, err := h.svc.PublishPolicy(r.Context(), tenantID, service.UpsertPolicyInput{
+	pol, err := h.svc.PublishPolicy(c.UserContext(), tenantID, service.UpsertPolicyInput{
 		HTTPMethod:         req.HTTPMethod,
 		RoutePattern:       req.RoutePattern,
 		Priority:           req.Priority,
@@ -52,26 +47,23 @@ func (h *PolicyHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		IsEnabled:          req.IsEnabled,
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, pol)
+	return writeJSON(c, fiber.StatusOK, pol)
 }
 
 // List handles GET /v1/policies.
-func (h *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *PolicyHandler) List(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	policies, err := h.svc.ListPublishedPolicies(r.Context(), tenantID)
+	policies, err := h.svc.ListPublishedPolicies(c.UserContext(), tenantID)
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"policies": policies})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"policies": policies})
 }

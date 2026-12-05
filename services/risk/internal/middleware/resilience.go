@@ -2,41 +2,39 @@ package middleware
 
 import (
 	"context"
-	"net/http"
 	"time"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 // ConcurrencyLimit bounds concurrent in-flight requests to protect downstream pools.
-func ConcurrencyLimit(maxConcurrent int) func(http.Handler) http.Handler {
+func ConcurrencyLimit(maxConcurrent int) fiber.Handler {
 	if maxConcurrent <= 0 {
 		maxConcurrent = 100
 	}
 	sem := make(chan struct{}, maxConcurrent)
 
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-				next.ServeHTTP(w, r)
-			default:
-				w.Header().Set("Retry-After", "1")
-				writeAuthError(w, http.StatusTooManyRequests, "CONCURRENCY_LIMIT_EXCEEDED", "service concurrency limit reached; retry shortly")
-			}
-		})
+	return func(c *fiber.Ctx) error {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+			return c.Next()
+		default:
+			c.Set("Retry-After", "1")
+			return writeAuthError(c, fiber.StatusTooManyRequests, "CONCURRENCY_LIMIT_EXCEEDED", "service concurrency limit reached; retry shortly")
+		}
 	}
 }
 
 // RequestTimeout enforces a strict per-request context deadline.
-func RequestTimeout(timeout time.Duration) func(http.Handler) http.Handler {
+func RequestTimeout(timeout time.Duration) fiber.Handler {
 	if timeout <= 0 {
 		timeout = 250 * time.Millisecond
 	}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), timeout)
-			defer cancel()
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+	return func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(c.UserContext(), timeout)
+		defer cancel()
+		c.SetUserContext(ctx)
+		return c.Next()
 	}
 }

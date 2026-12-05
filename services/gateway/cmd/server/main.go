@@ -146,11 +146,15 @@ func main() {
 			TrustedProxies: cfg.TrustedProxies,
 		})
 		dynRiskGuard := gwmiddleware.DynamicRiskGuard(riskEval, cfg.RiskEvalTimeout)
-		dynChain := dynRateLimit(dynRiskGuard(dynProxy))
 
 		resolver := routing.NewTenantResolver(routeStore, tm, cfg.JWTIssuer, 30*time.Second)
-		dispatcher := routing.NewDynamicDispatcher(resolver, routeStore, tm, cfg.JWTIssuer, dynChain)
-		serverOpts = append(serverOpts, server.WithDynamicHandler(dispatcher))
+		dispatcher := routing.NewDynamicDispatcher(resolver, routeStore, tm, cfg.JWTIssuer, nil)
+		serverOpts = append(serverOpts, server.WithDynamicHandler(
+			dispatcher.Handle,
+			dynRateLimit,
+			dynRiskGuard,
+			dynProxy.FiberHandler(),
+		))
 		log.Printf("Dynamic routing enabled (Control API: %s)\n", cfg.ControlServiceURL)
 	}
 
@@ -164,7 +168,7 @@ func main() {
 	serverErr := make(chan error, 1)
 	go func() {
 		log.Printf("API Gateway listening on 0.0.0.0:%s...\n", cfg.Port)
-		if err := srv.Start(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Start(); err != nil {
 			serverErr <- err
 		}
 	}()

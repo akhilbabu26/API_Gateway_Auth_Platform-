@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -13,15 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"platform/config"
-	"platform/jwt"
-	"platform/postgres"
-	platformredis "platform/redis"
 	"control/internal/cache"
 	"control/internal/handler"
 	"control/internal/middleware"
 	ctrlpg "control/internal/repository/postgres"
 	"control/internal/service"
+	"platform/config"
+	"platform/jwt"
+	"platform/postgres"
+	platformredis "platform/redis"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -71,9 +70,15 @@ func main() {
 	}
 	defer pool.Close()
 
-	if err := ctrlpg.RunMigrations(cfg.DatabaseURL); err != nil {
-		logger.Error("fatal database migration failed", "error", err)
-		os.Exit(1)
+	if strings.ToLower(strings.TrimSpace(os.Getenv("RUN_MIGRATIONS_ON_STARTUP"))) != "false" {
+		migURL := strings.TrimSpace(os.Getenv("MIGRATION_DATABASE_URL"))
+		if migURL == "" {
+			migURL = cfg.DatabaseURL
+		}
+		if err := ctrlpg.RunMigrations(migURL); err != nil {
+			logger.Error("fatal database migration failed", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	serviceSecret := strings.TrimSpace(os.Getenv("CONTROL_SERVICE_AUTH_SECRET"))
@@ -114,7 +119,7 @@ func main() {
 	}
 
 	healthHandler := handler.NewHealthHandler(repo, cfg.AppEnv)
-	router := handler.NewRouter(
+	app := handler.NewRouter(
 		healthHandler,
 		ctrlHandler,
 		internalHandler,
@@ -123,19 +128,11 @@ func main() {
 		corsMW,
 	)
 
-	srv := &http.Server{
-		Addr:              "0.0.0.0:" + port,
-		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
+	addr := "0.0.0.0:" + port
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("control api listening", "addr", srv.Addr, "env", cfg.AppEnv)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("control api listening", "addr", addr, "env", cfg.AppEnv)
+		if err := app.Listen(addr); err != nil {
 			errCh <- err
 		}
 	}()
@@ -153,5 +150,5 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
+	_ = app.ShutdownWithContext(shutdownCtx)
 }

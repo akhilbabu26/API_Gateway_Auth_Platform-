@@ -1,22 +1,18 @@
 package middleware
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
-type contextKey string
-
 const (
-	tenantIDKey         contextKey = "risk_tenant_id"
-	servicePrincipalKey contextKey = "risk_service_principal"
+	tenantIDLocalKey         = "risk_tenant_id"
+	servicePrincipalLocalKey = "risk_service_principal"
 )
 
 // ServiceClaims represents the authenticated Gateway-to-Risk service token payload.
@@ -37,41 +33,34 @@ func NewServiceAuthenticator(secret string) *ServiceAuthenticator {
 }
 
 // Middleware validates X-Tenant-ID and X-Service-Auth on every protected /v1/* route.
-func (a *ServiceAuthenticator) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rawTenant := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
-		if rawTenant == "" {
-			writeAuthError(w, http.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID header is required")
-			return
-		}
-		tenantID, err := uuid.Parse(rawTenant)
-		if err != nil || tenantID == uuid.Nil {
-			writeAuthError(w, http.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID must be a valid non-nil UUID")
-			return
-		}
+func (a *ServiceAuthenticator) Middleware(c *fiber.Ctx) error {
+	rawTenant := strings.TrimSpace(c.Get("X-Tenant-ID"))
+	if rawTenant == "" {
+		return writeAuthError(c, fiber.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID header is required")
+	}
+	tenantID, err := uuid.Parse(rawTenant)
+	if err != nil || tenantID == uuid.Nil {
+		return writeAuthError(c, fiber.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID must be a valid non-nil UUID")
+	}
 
-		authHeader := strings.TrimSpace(r.Header.Get("X-Service-Auth"))
-		if !strings.HasPrefix(authHeader, "Bearer ") {
-			writeAuthError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed X-Service-Auth bearer token")
-			return
-		}
-		tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	authHeader := strings.TrimSpace(c.Get("X-Service-Auth"))
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		return writeAuthError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed X-Service-Auth bearer token")
+	}
+	tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 
-		claims, err := a.verifyToken(tokenStr)
-		if err != nil {
-			writeAuthError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired service authentication token")
-			return
-		}
+	claims, err := a.verifyToken(tokenStr)
+	if err != nil {
+		return writeAuthError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired service authentication token")
+	}
 
-		if !isTenantAuthorized(claims, tenantID.String()) {
-			writeAuthError(w, http.StatusForbidden, "FORBIDDEN_TENANT", "authenticated service principal is not authorized for this tenant")
-			return
-		}
+	if !isTenantAuthorized(claims, tenantID.String()) {
+		return writeAuthError(c, fiber.StatusForbidden, "FORBIDDEN_TENANT", "authenticated service principal is not authorized for this tenant")
+	}
 
-		ctx := context.WithValue(r.Context(), tenantIDKey, tenantID)
-		ctx = context.WithValue(ctx, servicePrincipalKey, claims.Subject)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+	c.Locals(tenantIDLocalKey, tenantID)
+	c.Locals(servicePrincipalLocalKey, claims.Subject)
+	return c.Next()
 }
 
 func (a *ServiceAuthenticator) verifyToken(tokenStr string) (*ServiceClaims, error) {
@@ -106,22 +95,20 @@ func isTenantAuthorized(claims *ServiceClaims, tenantID string) bool {
 	return false
 }
 
-// TenantIDFromContext retrieves the authenticated, bound tenant UUID from request context.
-func TenantIDFromContext(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(tenantIDKey).(uuid.UUID)
+// TenantIDFromContext retrieves the authenticated, bound tenant UUID from Fiber locals.
+func TenantIDFromContext(c *fiber.Ctx) (uuid.UUID, bool) {
+	id, ok := c.Locals(tenantIDLocalKey).(uuid.UUID)
 	return id, ok && id != uuid.Nil
 }
 
-// ServicePrincipalFromContext retrieves the authenticated caller subject from request context.
-func ServicePrincipalFromContext(ctx context.Context) (string, bool) {
-	sub, ok := ctx.Value(servicePrincipalKey).(string)
+// ServicePrincipalFromContext retrieves the authenticated caller subject from Fiber locals.
+func ServicePrincipalFromContext(c *fiber.Ctx) (string, bool) {
+	sub, ok := c.Locals(servicePrincipalLocalKey).(string)
 	return sub, ok && sub != ""
 }
 
-func writeAuthError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{
+func writeAuthError(c *fiber.Ctx, status int, code, message string) error {
+	return c.Status(status).JSON(fiber.Map{
 		"error":   code,
 		"message": message,
 	})

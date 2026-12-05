@@ -72,7 +72,7 @@ func (c DefaultClassifier) Classify(req *http.Request, resp *http.Response, err 
 	if resp != nil {
 		switch resp.StatusCode {
 		case http.StatusInternalServerError, // 500
-			http.StatusBadGateway,          // 502
+			http.StatusBadGateway,         // 502
 			http.StatusServiceUnavailable, // 503
 			http.StatusGatewayTimeout:     // 504
 			return DecisionFailure

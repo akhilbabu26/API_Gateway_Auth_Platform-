@@ -7,6 +7,7 @@ import (
 	"gateway/internal/config"
 	"gateway/internal/proxy"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"platform/circuitbreaker"
@@ -16,10 +17,63 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/requestid"
 	"github.com/google/uuid"
+	"github.com/valyala/fasthttp"
 )
+
+func doRouterTest(t *testing.T, app *fiber.App, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	if req.RemoteAddr != "" {
+		if tcpAddr, err := net.ResolveTCPAddr("tcp", req.RemoteAddr); err == nil {
+			var fctx fasthttp.RequestCtx
+			fctx.Init(&fasthttp.Request{}, tcpAddr, nil)
+			fctx.Request.Header.SetMethod(req.Method)
+			fctx.Request.SetRequestURI(req.URL.RequestURI())
+			if req.Host != "" {
+				fctx.Request.SetHost(req.Host)
+			}
+			for k, vals := range req.Header {
+				for _, v := range vals {
+					fctx.Request.Header.Add(k, v)
+				}
+			}
+			if req.Body != nil {
+				bodyBytes, _ := io.ReadAll(req.Body)
+				fctx.Request.SetBody(bodyBytes)
+			}
+			app.Handler()(&fctx)
+
+			rec := httptest.NewRecorder()
+			fctx.Response.Header.VisitAll(func(k, v []byte) {
+				rec.Header().Add(string(k), string(v))
+			})
+			rec.Code = fctx.Response.StatusCode()
+			_, _ = rec.Body.Write(fctx.Response.Body())
+			return rec
+		}
+	}
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
+	rec := httptest.NewRecorder()
+	for k, vals := range resp.Header {
+		for _, v := range vals {
+			rec.Header().Add(k, v)
+		}
+	}
+	rec.Code = resp.StatusCode
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	_, _ = rec.Body.Write(body)
+	return rec
+}
 
 func TestHealthEndpoints(t *testing.T) {
 	cfg := &config.Config{
@@ -41,9 +95,7 @@ func TestHealthEndpoints(t *testing.T) {
 
 	t.Run("GET /healthz returns 200 UP", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -67,9 +119,7 @@ func TestHealthEndpoints(t *testing.T) {
 
 	t.Run("GET /readyz returns 200 READY", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -88,15 +138,13 @@ func TestHealthEndpoints(t *testing.T) {
 	t.Run("RequestID middleware sets response header and propagates context", func(t *testing.T) {
 		var capturedContextReqID string
 		// Handler does NOT manually set the response header; it only observes the context
-		srv.Router().Get("/test-request-id", func(w http.ResponseWriter, r *http.Request) {
-			capturedContextReqID = middleware.GetReqID(r.Context())
-			w.WriteHeader(http.StatusOK)
+		srv.Router().Get("/test-request-id", func(c *fiber.Ctx) error {
+			capturedContextReqID, _ = c.Locals(requestid.ConfigDefault.ContextKey).(string)
+			return c.SendStatus(fiber.StatusOK)
 		})
 
 		req := httptest.NewRequest(http.MethodGet, "/test-request-id", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		// 1. Verify downstream handler received the generated RequestID in context
 		if capturedContextReqID == "" {
@@ -118,9 +166,7 @@ func TestHealthEndpoints(t *testing.T) {
 	t.Run("RequestID middleware preserves and echoes incoming client X-Request-Id", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.Header.Set("X-Request-Id", "client-trace-abc-123")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if got := rec.Header().Get("X-Request-Id"); got != "client-trace-abc-123" {
 			t.Errorf("expected echoed X-Request-Id = %q, got %q", "client-trace-abc-123", got)
@@ -129,9 +175,7 @@ func TestHealthEndpoints(t *testing.T) {
 
 	t.Run("Unknown route returns 404", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -181,9 +225,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Tenant-ID", "e68cecb7-4f93-41bb-b0db-6a68579df201")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("Status = %d, want 200", rec.Code)
@@ -207,9 +249,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 		body := `{"email":"new@test.com","password":"secret"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("Status = %d, want 200", rec.Code)
@@ -224,9 +264,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 
 	t.Run("Route /api/v1/authenticate does not match auth proxy and returns 404", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/authenticate", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("Status = %d, want 404 Not Found for non-matching route", rec.Code)
@@ -235,9 +273,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 
 	t.Run("Route /auth bare path forwards to upstream /auth", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/auth", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("Status = %d, want 200", rec.Code)
@@ -249,9 +285,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 
 	t.Run("Route /api/v1/auth bare path forwards to upstream /auth", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("Status = %d, want 200", rec.Code)
@@ -264,9 +298,7 @@ func TestServerReverseProxyRouting(t *testing.T) {
 	t.Run("Health endpoints remain local to gateway and do not hit upstream", func(t *testing.T) {
 		receivedPath = ""
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("Status = %d, want 200", rec.Code)
@@ -346,8 +378,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 
 	// 1. Initial State is CLOSED - requests succeed
 	upstreamStatus = http.StatusOK
-	rec := httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+	rec := doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("initial request status = %d, want 200", rec.Code)
 	}
@@ -358,8 +389,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 	// 2. Simulate 3 consecutive 500 errors to trip the circuit breaker
 	upstreamStatus = http.StatusInternalServerError
 	for i := 0; i < 3; i++ {
-		rec = httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+		rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("failure request #%d status = %d, want 500", i+1, rec.Code)
 		}
@@ -372,8 +402,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 
 	// 4. In OPEN state: request is rejected with HTTP 503 without contacting upstream
 	hitsBeforeOpenCheck := upstreamHits
-	rec = httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status 503 Service Unavailable when OPEN, got %d", rec.Code)
@@ -391,8 +420,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 	}
 
 	// 5. Shared state check: Verify prefixed route /api/v1/auth/test is ALSO rejected with 503
-	rec = httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/test", nil))
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/api/v1/auth/test", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected /api/v1/auth route to share breaker state and return 503, got %d", rec.Code)
 	}
@@ -403,8 +431,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 	// In HALF-OPEN state, allow up to HalfOpenMaxCalls (2) trial calls.
 	// Test successful trial: upstream returns 200 OK.
 	upstreamStatus = http.StatusOK
-	rec = httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("trial request status = %d, want 200", rec.Code)
 	}
@@ -418,8 +445,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 	// Trip breaker again
 	upstreamStatus = http.StatusBadGateway // 502 counts as failure
 	for i := 0; i < 3; i++ {
-		rec = httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+		rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 	}
 	if authBreaker.State() != circuitbreaker.StateOpen {
 		t.Fatalf("expected breaker to be OPEN, got %s", authBreaker.State())
@@ -430,8 +456,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 
 	// Next trial fails (500)
 	upstreamStatus = http.StatusInternalServerError
-	rec = httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 
 	// Should immediately reopen
 	if authBreaker.State() != circuitbreaker.StateOpen {
@@ -439,8 +464,7 @@ func TestServerCircuitBreakerIntegration(t *testing.T) {
 	}
 
 	// Subsequent request rejected with 503
-	rec = httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/test", nil))
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/auth/test", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 after breaker reopened, got %d", rec.Code)
 	}
@@ -480,9 +504,8 @@ func TestServerCircuitBreakerConcurrentSafety(t *testing.T) {
 			if id%2 == 0 {
 				path = "/api/v1/auth/register"
 			}
-			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, path, nil)
-			srv.Router().ServeHTTP(rec, req)
+			rec := doRouterTest(t, srv.Router(), req)
 
 			if rec.Code != http.StatusOK {
 				t.Errorf("concurrent request failed: status = %d", rec.Code)
@@ -564,9 +587,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 	t.Run("Requests within quota are allowed and return rate limit headers", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "192.0.2.1:1234"
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
@@ -586,8 +607,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Second request consumes the remaining quota
 		req2 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req2.RemoteAddr = "192.0.2.1:1234"
-		rec2 := httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec2, req2)
+		rec2 := doRouterTest(t, srv.Router(), req2)
 		if rec2.Code != http.StatusOK {
 			t.Fatalf("request 2 status = %d, want 200", rec2.Code)
 		}
@@ -597,8 +617,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Third request exceeds quota
 		req3 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req3.RemoteAddr = "192.0.2.1:1234"
-		rec3 := httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec3, req3)
+		rec3 := doRouterTest(t, srv.Router(), req3)
 
 		if rec3.Code != http.StatusTooManyRequests {
 			t.Fatalf("request 3 status = %d, want 429 Too Many Requests", rec3.Code)
@@ -622,9 +641,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Peer 192.0.2.2 has not made requests yet, so it should be allowed
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "192.0.2.2:5678"
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("different IP status = %d, want 200", rec.Code)
@@ -640,9 +657,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "192.0.2.1:1234"
 		req.Header.Set("X-Forwarded-For", "203.0.113.50")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("untrusted spoofed peer status = %d, want 429 Too Many Requests", rec.Code)
@@ -654,9 +669,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "10.0.0.5:4321"
 		req.Header.Set("X-Forwarded-For", "198.51.100.99")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("trusted proxy status = %d, want 200", rec.Code)
@@ -667,16 +680,14 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Use fresh IP 192.0.2.50. It consumes 2 calls across both routes.
 		req1 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req1.RemoteAddr = "192.0.2.50:9999"
-		rec1 := httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec1, req1)
+		rec1 := doRouterTest(t, srv.Router(), req1)
 		if rec1.Code != http.StatusOK {
 			t.Fatalf("call 1 status = %d, want 200", rec1.Code)
 		}
 
 		req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", nil)
 		req2.RemoteAddr = "192.0.2.50:9999"
-		rec2 := httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec2, req2)
+		rec2 := doRouterTest(t, srv.Router(), req2)
 		if rec2.Code != http.StatusOK {
 			t.Fatalf("call 2 status = %d, want 200", rec2.Code)
 		}
@@ -684,8 +695,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Third call on either route must be rejected
 		req3 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
 		req3.RemoteAddr = "192.0.2.50:9999"
-		rec3 := httptest.NewRecorder()
-		srv.Router().ServeHTTP(rec3, req3)
+		rec3 := doRouterTest(t, srv.Router(), req3)
 
 		if rec3.Code != http.StatusTooManyRequests {
 			t.Fatalf("call 3 status = %d, want 429", rec3.Code)
@@ -696,9 +706,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 		// Exhausted IP 192.0.2.1 hits health checks
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.RemoteAddr = "192.0.2.1:1234"
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("/healthz status = %d, want 200", rec.Code)
@@ -710,9 +718,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 
 		reqReady := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 		reqReady.RemoteAddr = "192.0.2.1:1234"
-		recReady := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(recReady, reqReady)
+		recReady := doRouterTest(t, srv.Router(), reqReady)
 
 		if recReady.Code != http.StatusOK {
 			t.Fatalf("/readyz status = %d, want 200", recReady.Code)
@@ -726,9 +732,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "192.0.2.99:1111"
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		// Under FailOpen, the request must continue to upstream and return 200 OK
 		if rec.Code != http.StatusOK {
@@ -755,9 +759,7 @@ func TestServerRateLimiterIntegration(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.RemoteAddr = "192.0.2.99:2222"
-		rec := httptest.NewRecorder()
-
-		srvClosed.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srvClosed.Router(), req)
 
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("FailClosed status = %d, want 503 Service Unavailable", rec.Code)
@@ -820,9 +822,7 @@ func TestServerJWTAuthentication(t *testing.T) {
 
 		for _, path := range publicPaths {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
-			rec := httptest.NewRecorder()
-
-			srv.Router().ServeHTTP(rec, req)
+			rec := doRouterTest(t, srv.Router(), req)
 
 			if rec.Code != http.StatusOK {
 				t.Errorf("Path %s returned status %d, want 200 OK without JWT", path, rec.Code)
@@ -839,22 +839,17 @@ func TestServerJWTAuthentication(t *testing.T) {
 		protectedHandlerInvoked          bool
 	)
 
-	srv.Router().Group(func(r chi.Router) {
-		r.Use(srv.JWTAuthMiddleware())
-		r.Get("/api/v1/protected/profile", func(w http.ResponseWriter, r *http.Request) {
-			protectedHandlerInvoked = true
-			claims, _ := auth.ClaimsFromContext(r.Context())
-			capturedClaimsInProtectedHandler = claims
-			w.WriteHeader(http.StatusOK)
-		})
+	srv.Router().Get("/api/v1/protected/profile", srv.JWTAuthMiddleware(), func(c *fiber.Ctx) error {
+		protectedHandlerInvoked = true
+		claims, _ := auth.ClaimsFromContext(c.UserContext())
+		capturedClaimsInProtectedHandler = claims
+		return c.SendStatus(fiber.StatusOK)
 	})
 
 	t.Run("protected route rejects request without token", func(t *testing.T) {
 		protectedHandlerInvoked = false
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/protected/profile", nil)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if protectedHandlerInvoked {
 			t.Error("protected handler should not have been invoked")
@@ -868,9 +863,7 @@ func TestServerJWTAuthentication(t *testing.T) {
 		protectedHandlerInvoked = false
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/protected/profile", nil)
 		req.Header.Set("Authorization", "Bearer invalid.jwt.token")
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if protectedHandlerInvoked {
 			t.Error("protected handler should not have been invoked")
@@ -894,9 +887,7 @@ func TestServerJWTAuthentication(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/protected/profile", nil)
 		req.Header.Set("Authorization", "Bearer "+tokenStr)
-		rec := httptest.NewRecorder()
-
-		srv.Router().ServeHTTP(rec, req)
+		rec := doRouterTest(t, srv.Router(), req)
 
 		if !protectedHandlerInvoked {
 			t.Error("expected protected handler to be invoked")
@@ -912,6 +903,124 @@ func TestServerJWTAuthentication(t *testing.T) {
 		}
 		if capturedClaimsInProtectedHandler.TenantID != tenantID {
 			t.Errorf("TenantID = %v, want %v", capturedClaimsInProtectedHandler.TenantID, tenantID)
+		}
+	})
+}
+
+func TestTenantAndAuthGatewayRouting(t *testing.T) {
+	var (
+		receivedPath    string
+		receivedHeaders http.Header
+	)
+	mockAuth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedPath = r.URL.Path
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockAuth.Close()
+
+	cfg := &config.Config{
+		Port:               "8080",
+		AppEnv:             "test",
+		AuthServiceURL:     mockAuth.URL,
+		JWTSecret:          "super-secret-gateway-test-key-32chars!!",
+		JWTIssuer:          "test-issuer",
+		ReadTimeout:        5 * time.Second,
+		WriteTimeout:       5 * time.Second,
+		IdleTimeout:        10 * time.Second,
+		CBFailureThreshold: 5,
+		CBCooldown:         30 * time.Second,
+		CBHalfOpenMaxCalls: 2,
+	}
+
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	tm := jwt.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, 15*time.Minute, time.Hour)
+
+	t.Run("POST /tenants/register is public and strips spoofed identity headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/tenants/register", nil)
+		req.Header.Set("X-Tenant-ID", "spoofed-tenant")
+		req.Header.Set("X-User-ID", "spoofed-user")
+		req.Header.Set("X-User-Roles", "admin")
+		rec := doRouterTest(t, srv.Router(), req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if receivedPath != "/tenants/register" {
+			t.Errorf("upstream path = %q, want /tenants/register", receivedPath)
+		}
+		for _, hdr := range []string{"X-Tenant-ID", "X-User-ID", "X-User-Roles"} {
+			if got := receivedHeaders.Get(hdr); got != "" {
+				t.Errorf("expected %s to be stripped on /tenants/register, got %q", hdr, got)
+			}
+		}
+	})
+
+	t.Run("POST /api/v1/auth/login preserves client X-Tenant-ID while stripping other identity headers", func(t *testing.T) {
+		clientTenantID := uuid.New().String()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.Header.Set("X-Tenant-ID", clientTenantID)
+		req.Header.Set("X-User-ID", "spoofed-user")
+		req.Header.Set("X-User-Roles", "admin")
+		rec := doRouterTest(t, srv.Router(), req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if receivedPath != "/auth/login" {
+			t.Errorf("upstream path = %q, want /auth/login", receivedPath)
+		}
+		if got := receivedHeaders.Get("X-Tenant-ID"); got != clientTenantID {
+			t.Errorf("X-Tenant-ID = %q, want %q", got, clientTenantID)
+		}
+		if got := receivedHeaders.Get("X-User-ID"); got != "" {
+			t.Errorf("expected X-User-ID stripped, got %q", got)
+		}
+		if got := receivedHeaders.Get("X-User-Roles"); got != "" {
+			t.Errorf("expected X-User-Roles stripped, got %q", got)
+		}
+	})
+
+	t.Run("GET /tenants/me requires valid JWT", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/tenants/me", nil)
+		rec := doRouterTest(t, srv.Router(), req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401 Unauthorized", rec.Code)
+		}
+	})
+
+	t.Run("GET /tenants/me injects verified JWT identity headers and overrides spoofed X-Tenant-ID", func(t *testing.T) {
+		userID := uuid.New()
+		tenantID := uuid.New()
+		token, err := tm.GenerateAccessToken(userID, tenantID, "owner@acme.com", []string{"admin"})
+		if err != nil {
+			t.Fatalf("GenerateAccessToken failed: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/tenants/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Tenant-ID", "spoofed-tenant-id")
+		req.Header.Set("X-User-Roles", "superadmin")
+		rec := doRouterTest(t, srv.Router(), req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if receivedPath != "/tenants/me" {
+			t.Errorf("upstream path = %q, want /tenants/me", receivedPath)
+		}
+		if got := receivedHeaders.Get("X-Tenant-ID"); got != tenantID.String() {
+			t.Errorf("X-Tenant-ID = %q, want %q", got, tenantID.String())
+		}
+		if got := receivedHeaders.Get("X-User-ID"); got != userID.String() {
+			t.Errorf("X-User-ID = %q, want %q", got, userID.String())
+		}
+		if got := receivedHeaders.Get("X-User-Roles"); got != "admin" {
+			t.Errorf("X-User-Roles = %q, want admin", got)
 		}
 	})
 }

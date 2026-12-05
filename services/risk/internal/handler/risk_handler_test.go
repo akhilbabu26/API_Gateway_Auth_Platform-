@@ -75,13 +75,19 @@ func (s *stubPolicyRepo) PublishPolicyVersion(_ context.Context, tenantID uuid.U
 }
 
 type stubRiskRepo struct {
-	byIdem  map[string]struct{ resp *model.EvaluationResponse; hash string }
+	byIdem map[string]struct {
+		resp *model.EvaluationResponse
+		hash string
+	}
 	history map[uuid.UUID][]model.AssessmentHistoryItem
 }
 
 func newStubRiskRepo() *stubRiskRepo {
 	return &stubRiskRepo{
-		byIdem:  make(map[string]struct{ resp *model.EvaluationResponse; hash string }),
+		byIdem: make(map[string]struct {
+			resp *model.EvaluationResponse
+			hash string
+		}),
 		history: make(map[uuid.UUID][]model.AssessmentHistoryItem),
 	}
 }
@@ -191,10 +197,9 @@ func TestPolicyAndRiskEvaluateEndpoints(t *testing.T) {
 	}`)))
 	badPolReq.Header.Set("X-Tenant-ID", tenantID.String())
 	badPolReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	badPolRec := httptest.NewRecorder()
-	r.ServeHTTP(badPolRec, badPolReq)
-	if badPolRec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for invalid policy thresholds, got %d", badPolRec.Code)
+	badPolCode, _, _ := mustTestRequest(t, r, badPolReq)
+	if badPolCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid policy thresholds, got %d", badPolCode)
 	}
 
 	// 2. Publish valid policy + rule
@@ -203,10 +208,9 @@ func TestPolicyAndRiskEvaluateEndpoints(t *testing.T) {
 	}`)))
 	polReq.Header.Set("X-Tenant-ID", tenantID.String())
 	polReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	polRec := httptest.NewRecorder()
-	r.ServeHTTP(polRec, polReq)
-	if polRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on policy publish, got %d", polRec.Code)
+	polCode, _, _ := mustTestRequest(t, r, polReq)
+	if polCode != http.StatusOK {
+		t.Fatalf("expected 200 on policy publish, got %d", polCode)
 	}
 
 	ruleReq := httptest.NewRequest(http.MethodPost, "/v1/rules", bytes.NewReader([]byte(`{
@@ -215,10 +219,9 @@ func TestPolicyAndRiskEvaluateEndpoints(t *testing.T) {
 	}`)))
 	ruleReq.Header.Set("X-Tenant-ID", tenantID.String())
 	ruleReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	ruleRec := httptest.NewRecorder()
-	r.ServeHTTP(ruleRec, ruleReq)
-	if ruleRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on rule create, got %d", ruleRec.Code)
+	ruleCode, _, _ := mustTestRequest(t, r, ruleReq)
+	if ruleCode != http.StatusCreated {
+		t.Fatalf("expected 201 on rule create, got %d", ruleCode)
 	}
 
 	// 3. Evaluate risk -> score 75 HIGH, decision BLOCK
@@ -228,14 +231,13 @@ func TestPolicyAndRiskEvaluateEndpoints(t *testing.T) {
 	evalReq.Header.Set("X-Service-Auth", "Bearer "+tok)
 	evalReq.Header.Set("X-Forwarded-For", "203.0.113.50")
 	evalReq.Header.Set("Idempotency-Key", "http-eval-1")
-	evalRec := httptest.NewRecorder()
-	r.ServeHTTP(evalRec, evalReq)
-	if evalRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on evaluate, got %d: %s", evalRec.Code, evalRec.Body.String())
+	evalCode, _, evalRespBody := mustTestRequest(t, r, evalReq)
+	if evalCode != http.StatusOK {
+		t.Fatalf("expected 200 on evaluate, got %d: %s", evalCode, string(evalRespBody))
 	}
 
 	var evalResp model.EvaluationResponse
-	if err := json.Unmarshal(evalRec.Body.Bytes(), &evalResp); err != nil {
+	if err := json.Unmarshal(evalRespBody, &evalResp); err != nil {
 		t.Fatalf("unmarshal eval response: %v", err)
 	}
 	if evalResp.Assessment.Score != 75 || evalResp.Decision.Action != model.DecisionBlock {
@@ -248,19 +250,17 @@ func TestPolicyAndRiskEvaluateEndpoints(t *testing.T) {
 	mismatchReq.Header.Set("X-Tenant-ID", tenantID.String())
 	mismatchReq.Header.Set("X-Service-Auth", "Bearer "+tok)
 	mismatchReq.Header.Set("Idempotency-Key", "http-eval-1")
-	mismatchRec := httptest.NewRecorder()
-	r.ServeHTTP(mismatchRec, mismatchReq)
-	if mismatchRec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on idempotency payload mismatch, got %d", mismatchRec.Code)
+	mismatchCode, _, _ := mustTestRequest(t, r, mismatchReq)
+	if mismatchCode != http.StatusConflict {
+		t.Fatalf("expected 409 on idempotency payload mismatch, got %d", mismatchCode)
 	}
 
 	// 5. History endpoint returns 1 item
 	histReq := httptest.NewRequest(http.MethodGet, "/v1/devices/"+evalResp.Assessment.DeviceID.String()+"/assessments", nil)
 	histReq.Header.Set("X-Tenant-ID", tenantID.String())
 	histReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	histRec := httptest.NewRecorder()
-	r.ServeHTTP(histRec, histReq)
-	if histRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on history, got %d", histRec.Code)
+	histCode, _, _ := mustTestRequest(t, r, histReq)
+	if histCode != http.StatusOK {
+		t.Fatalf("expected 200 on history, got %d", histCode)
 	}
 }

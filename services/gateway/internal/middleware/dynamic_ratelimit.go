@@ -4,15 +4,16 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"gateway/internal/auth"
-	"gateway/internal/routing"
 	"net"
-	"net/http"
 	"platform/ratelimit"
 	"strconv"
 	"strings"
 	"time"
 
+	"gateway/internal/auth"
+	"gateway/internal/routing"
+
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -24,67 +25,58 @@ type DynamicRateLimitConfig struct {
 }
 
 // DynamicRateLimit enforces per-route rate limits from RouteContext.Snapshot.RateLimits.
-func DynamicRateLimit(cfg DynamicRateLimitConfig) func(http.Handler) http.Handler {
+func DynamicRateLimit(cfg DynamicRateLimitConfig) fiber.Handler {
 	proxies := parseTrustedProxies(cfg.TrustedProxies)
 
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rc, ok := routing.RouteFromContext(r.Context())
-			if !ok || rc.Snapshot == nil || rc.Match == nil || rc.Match.Route == nil {
-				next.ServeHTTP(w, r)
-				return
+	return func(c *fiber.Ctx) error {
+		rc, ok := routing.RouteFromContext(c.UserContext())
+		if !ok || rc.Snapshot == nil || rc.Match == nil || rc.Match.Route == nil {
+			return c.Next()
+		}
+
+		rl, found := findRouteRateLimit(rc.Snapshot.RateLimits, rc.Match.Route.RouteID)
+		if !found || !rl.Enabled || rl.RequestsPerWindow < 1 || rl.WindowSeconds < 1 {
+			return c.Next()
+		}
+
+		if cfg.Store == nil {
+			if strings.EqualFold(rl.FailureMode, "closed") {
+				return writeJSONError(c, fiber.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Request admission is temporarily unavailable.")
 			}
+			return c.Next()
+		}
 
-			rl, found := findRouteRateLimit(rc.Snapshot.RateLimits, rc.Match.Route.RouteID)
-			if !found || !rl.Enabled || rl.RequestsPerWindow < 1 || rl.WindowSeconds < 1 {
-				next.ServeHTTP(w, r)
-				return
+		identityVal := resolveRateLimitIdentity(c, rc, rl.KeyStrategy, proxies)
+		mac := hmac.New(sha256.New, []byte(cfg.KeySecret))
+		_, _ = mac.Write([]byte(identityVal))
+		key := "ratelimit:route:" + rc.Match.Route.RouteID.String() + ":" + hex.EncodeToString(mac.Sum(nil))
+
+		window := time.Duration(rl.WindowSeconds) * time.Second
+		allowed, remaining, retryAfter, err := cfg.Store.Allow(c.UserContext(), key, rl.RequestsPerWindow, window)
+		if err != nil {
+			if strings.EqualFold(rl.FailureMode, "closed") {
+				return writeJSONError(c, fiber.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Request admission is temporarily unavailable.")
 			}
+			return c.Next()
+		}
 
-			if cfg.Store == nil {
-				if strings.EqualFold(rl.FailureMode, "closed") {
-					writeJSONError(w, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Request admission is temporarily unavailable.")
-					return
-				}
-				next.ServeHTTP(w, r)
-				return
+		if remaining < 0 {
+			remaining = 0
+		}
+		c.Set("X-RateLimit-Limit", strconv.Itoa(rl.RequestsPerWindow))
+		c.Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+		c.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(retryAfter).Unix(), 10))
+
+		if !allowed {
+			seconds := int64((retryAfter + time.Second - 1) / time.Second)
+			if seconds < 1 {
+				seconds = 1
 			}
+			c.Set("Retry-After", strconv.FormatInt(seconds, 10))
+			return writeJSONError(c, fiber.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Too many requests. Please try again later.")
+		}
 
-			identityVal := resolveRateLimitIdentity(r, rc, rl.KeyStrategy, proxies)
-			mac := hmac.New(sha256.New, []byte(cfg.KeySecret))
-			_, _ = mac.Write([]byte(identityVal))
-			key := "ratelimit:route:" + rc.Match.Route.RouteID.String() + ":" + hex.EncodeToString(mac.Sum(nil))
-
-			window := time.Duration(rl.WindowSeconds) * time.Second
-			allowed, remaining, retryAfter, err := cfg.Store.Allow(r.Context(), key, rl.RequestsPerWindow, window)
-			if err != nil {
-				if strings.EqualFold(rl.FailureMode, "closed") {
-					writeJSONError(w, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Request admission is temporarily unavailable.")
-					return
-				}
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			if remaining < 0 {
-				remaining = 0
-			}
-			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.RequestsPerWindow))
-			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
-			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(retryAfter).Unix(), 10))
-
-			if !allowed {
-				seconds := int64((retryAfter + time.Second - 1) / time.Second)
-				if seconds < 1 {
-					seconds = 1
-				}
-				w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-				writeJSONError(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Too many requests. Please try again later.")
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
+		return c.Next()
 	}
 }
 
@@ -97,23 +89,24 @@ func findRouteRateLimit(limits []routing.RouteRateLimit, routeID uuid.UUID) (rou
 	return routing.RouteRateLimit{}, false
 }
 
-func resolveRateLimitIdentity(r *http.Request, rc *routing.RouteContext, strategy string, proxies []*net.IPNet) string {
+func resolveRateLimitIdentity(c *fiber.Ctx, rc *routing.RouteContext, strategy string, proxies []*net.IPNet) string {
+	ctx := c.UserContext()
 	switch strings.ToLower(strings.TrimSpace(strategy)) {
 	case "user":
-		if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		if claims, ok := auth.ClaimsFromContext(ctx); ok {
 			return "user:" + claims.UserID.String()
 		}
-		if apiKey, ok := auth.APIKeyFromContext(r.Context()); ok {
+		if apiKey, ok := auth.APIKeyFromContext(ctx); ok {
 			return "apikey:" + apiKey.APIKeyID.String()
 		}
 	case "api_key":
-		if apiKey, ok := auth.APIKeyFromContext(r.Context()); ok {
+		if apiKey, ok := auth.APIKeyFromContext(ctx); ok {
 			return "apikey:" + apiKey.APIKeyID.String()
 		}
 	case "tenant":
 		return "tenant:" + rc.TenantID.String()
 	}
-	return "ip:" + resolveTrustedClientIP(r, proxies)
+	return "ip:" + resolveTrustedClientIP(c, proxies)
 }
 
 func parseTrustedProxies(rawList []string) []*net.IPNet {
@@ -138,9 +131,10 @@ func parseTrustedProxies(rawList []string) []*net.IPNet {
 	return proxies
 }
 
-func resolveTrustedClientIP(r *http.Request, trusted []*net.IPNet) string {
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+func resolveTrustedClientIP(c *fiber.Ctx, trusted []*net.IPNet) string {
+	remoteAddr := c.Context().RemoteAddr().String()
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h
 	}
 	remote := net.ParseIP(strings.TrimSpace(host))
@@ -150,7 +144,7 @@ func resolveTrustedClientIP(r *http.Request, trusted []*net.IPNet) string {
 	if !isTrustedProxy(remote, trusted) {
 		return remote.String()
 	}
-	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	forwarded := strings.Split(c.Get("X-Forwarded-For"), ",")
 	for i := len(forwarded) - 1; i >= 0; i-- {
 		ip := net.ParseIP(strings.TrimSpace(forwarded[i]))
 		if ip == nil {

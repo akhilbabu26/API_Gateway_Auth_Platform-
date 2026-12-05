@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	platformerrs "platform/errors"
-	"platform/jwt"
 	ctrlmw "control/internal/middleware"
 	"control/internal/model"
 	"control/internal/service"
+	platformerrs "platform/errors"
+	"platform/jwt"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -140,20 +142,33 @@ func (s *stubRepo) ListAuditLogs(_ context.Context, tenantID uuid.UUID, _, _ int
 	return out, nil
 }
 
+func mustCtrlTest(t *testing.T, app *fiber.App, req *http.Request) (int, http.Header, []byte) {
+	t.Helper()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	return resp.StatusCode, resp.Header, body
+}
+
 func TestControlAPIEndpoints(t *testing.T) {
 	tm := jwt.NewTokenManager("test-secret-key-at-least-32-chars", "test-issuer", 15*time.Minute, time.Hour)
 	repo := newStubRepo()
 	svc := service.NewControlService(repo, nil)
 	corsMW, _ := ctrlmw.NewCORS([]string{"https://dashboard.example.com"}, "production")
-	r := NewRouter(NewHealthHandler(repo, "test"), NewControlHandler(svc), nil, ctrlmw.AdminAuth(tm, "test-issuer"), nil, corsMW)
+	app := NewRouter(NewHealthHandler(repo, "test"), NewControlHandler(svc), nil, ctrlmw.AdminAuth(tm, "test-issuer"), nil, corsMW)
 
 	// Verify CORS preflight OPTIONS succeeds without Authorization header (runs before AdminAuth).
 	preReq := httptest.NewRequest(http.MethodOptions, "/v1/routes", nil)
 	preReq.Header.Set("Origin", "https://dashboard.example.com")
-	preRec := httptest.NewRecorder()
-	r.ServeHTTP(preRec, preReq)
-	if preRec.Code != http.StatusNoContent || preRec.Header().Get("Access-Control-Allow-Origin") != "https://dashboard.example.com" {
-		t.Fatalf("expected 204 preflight before auth, got %d", preRec.Code)
+	preCode, preHdr, _ := mustCtrlTest(t, app, preReq)
+	if preCode != http.StatusNoContent || preHdr.Get("Access-Control-Allow-Origin") != "https://dashboard.example.com" {
+		t.Fatalf("expected 204 preflight before auth, got %d", preCode)
 	}
 
 	tenantID := uuid.New()
@@ -163,36 +178,41 @@ func TestControlAPIEndpoints(t *testing.T) {
 	// 1. Create Upstream
 	upReq := httptest.NewRequest(http.MethodPost, "/v1/upstreams", bytes.NewReader([]byte(`{"name":"payments-api","lb_strategy":"weighted_round_robin"}`)))
 	upReq.Header.Set("Authorization", "Bearer "+tok)
-	upRec := httptest.NewRecorder()
-	r.ServeHTTP(upRec, upReq)
-	if upRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on create upstream, got %d: %s", upRec.Code, upRec.Body.String())
+	upCode, _, upBody := mustCtrlTest(t, app, upReq)
+	if upCode != http.StatusCreated {
+		t.Fatalf("expected 201 on create upstream, got %d: %s", upCode, string(upBody))
 	}
 	var up model.Upstream
-	_ = json.Unmarshal(upRec.Body.Bytes(), &up)
+	_ = json.Unmarshal(upBody, &up)
 
 	// 2. Create Route (defaults risk_enabled=false)
 	rtReq := httptest.NewRequest(http.MethodPost, "/v1/routes", bytes.NewReader([]byte(`{"upstream_id":"`+up.UpstreamID.String()+`","name":"pay","http_method":"POST","path_pattern":"/api/payments"}`)))
 	rtReq.Header.Set("Authorization", "Bearer "+tok)
-	rtRec := httptest.NewRecorder()
-	r.ServeHTTP(rtRec, rtReq)
-	if rtRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on create route, got %d: %s", rtRec.Code, rtRec.Body.String())
+	rtCode, _, rtBody := mustCtrlTest(t, app, rtReq)
+	if rtCode != http.StatusCreated {
+		t.Fatalf("expected 201 on create route, got %d: %s", rtCode, string(rtBody))
 	}
 	var rt model.Route
-	_ = json.Unmarshal(rtRec.Body.Bytes(), &rt)
+	_ = json.Unmarshal(rtBody, &rt)
 
 	// 3. Toggle RiskGuard ON
 	riskReq := httptest.NewRequest(http.MethodPatch, "/v1/routes/"+rt.RouteID.String()+"/risk", bytes.NewReader([]byte(`{"risk_enabled":true,"risk_fail_mode":"closed"}`)))
 	riskReq.Header.Set("Authorization", "Bearer "+tok)
-	riskRec := httptest.NewRecorder()
-	r.ServeHTTP(riskRec, riskReq)
-	if riskRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on risk toggle, got %d: %s", riskRec.Code, riskRec.Body.String())
+	riskCode, _, riskBody := mustCtrlTest(t, app, riskReq)
+	if riskCode != http.StatusOK {
+		t.Fatalf("expected 200 on risk toggle, got %d: %s", riskCode, string(riskBody))
 	}
 	var updated model.Route
-	_ = json.Unmarshal(riskRec.Body.Bytes(), &updated)
+	_ = json.Unmarshal(riskBody, &updated)
 	if !updated.RiskEnabled || updated.RiskFailMode != "closed" {
 		t.Fatalf("expected RiskEnabled=true & closed, got %+v", updated)
+	}
+
+	// 4. Unknown JSON field rejected with 400
+	badReq := httptest.NewRequest(http.MethodPost, "/v1/upstreams", bytes.NewReader([]byte(`{"name":"x","evil_field":true}`)))
+	badReq.Header.Set("Authorization", "Bearer "+tok)
+	badCode, _, _ := mustCtrlTest(t, app, badReq)
+	if badCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on unknown JSON field, got %d", badCode)
 	}
 }

@@ -6,8 +6,25 @@ export default defineConfig({
   server: {
     proxy: {
       '/auth': {
-        target: 'http://localhost:8081',
+        target: 'http://localhost:8080',
         changeOrigin: true,
+      },
+      '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/t/': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/tenants': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/control': {
+        target: 'http://localhost:8083',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/control/, ''),
       },
     },
   },

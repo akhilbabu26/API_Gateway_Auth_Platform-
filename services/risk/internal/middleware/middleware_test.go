@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
@@ -36,40 +37,50 @@ func TestServiceAuthenticator_Middleware(t *testing.T) {
 	tenantA := uuid.New()
 	tenantB := uuid.New()
 
-	okHandler := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotTenant, ok := TenantIDFromContext(r.Context())
+	app := fiber.New()
+	app.Post("/v1/devices/register", auth.Middleware, func(c *fiber.Ctx) error {
+		gotTenant, ok := TenantIDFromContext(c)
 		if !ok || gotTenant != tenantA {
 			t.Fatalf("expected tenant %s in context, got %s (ok=%v)", tenantA, gotTenant, ok)
 		}
-		w.WriteHeader(http.StatusOK)
-	}))
+		return c.SendStatus(fiber.StatusOK)
+	})
 
 	t.Run("missing X-Tenant-ID returns 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", resp.StatusCode)
 		}
 	})
 
 	t.Run("invalid X-Tenant-ID returns 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", "not-a-uuid")
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", resp.StatusCode)
 		}
 	})
 
 	t.Run("missing X-Service-Auth returns 401", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", tenantA.String())
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("expected 401, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", resp.StatusCode)
 		}
 	})
 
@@ -78,10 +89,13 @@ func TestServiceAuthenticator_Middleware(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", tenantA.String())
 		req.Header.Set("X-Service-Auth", "Bearer "+tok)
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("expected 401, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", resp.StatusCode)
 		}
 	})
 
@@ -90,10 +104,13 @@ func TestServiceAuthenticator_Middleware(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", tenantA.String())
 		req.Header.Set("X-Service-Auth", "Bearer "+tok)
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403, got %d", resp.StatusCode)
 		}
 	})
 
@@ -102,10 +119,13 @@ func TestServiceAuthenticator_Middleware(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", tenantA.String())
 		req.Header.Set("X-Service-Auth", "Bearer "+tok)
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
 		}
 	})
 
@@ -114,10 +134,13 @@ func TestServiceAuthenticator_Middleware(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
 		req.Header.Set("X-Tenant-ID", tenantA.String())
 		req.Header.Set("X-Service-Auth", "Bearer "+tok)
-		rec := httptest.NewRecorder()
-		okHandler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
 		}
 	})
 }
@@ -126,35 +149,64 @@ func TestConcurrencyLimit(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 
-	h := ConcurrencyLimit(1)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app := fiber.New()
+	app.Post("/v1/devices/register", ConcurrencyLimit(1), func(c *fiber.Ctx) error {
 		close(started)
 		<-release
-		w.WriteHeader(http.StatusOK)
-	}))
+		return c.SendStatus(fiber.StatusOK)
+	})
 
 	done := make(chan int, 1)
 	go func() {
 		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		done <- rec.Code
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			done <- 0
+			return
+		}
+		defer resp.Body.Close()
+		done <- resp.StatusCode
 	}()
 
 	<-started
 
 	// Second concurrent request exceeds limit of 1 -> 429
 	req2 := httptest.NewRequest(http.MethodPost, "/v1/devices/register", nil)
-	rec2 := httptest.NewRecorder()
-	h.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429, got %d", rec2.Code)
+	resp2, err := app.Test(req2, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
 	}
-	if rec2.Header().Get("Retry-After") != "1" {
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", resp2.StatusCode)
+	}
+	if resp2.Header.Get("Retry-After") != "1" {
 		t.Errorf("expected Retry-After: 1 header")
 	}
 
 	close(release)
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("expected first request to return 200, got %d", code)
+	}
+}
+
+func TestRequestTimeout(t *testing.T) {
+	app := fiber.New()
+	app.Get("/slow", RequestTimeout(20*time.Millisecond), func(c *fiber.Ctx) error {
+		select {
+		case <-c.UserContext().Done():
+			return c.SendStatus(fiber.StatusGatewayTimeout)
+		case <-time.After(200 * time.Millisecond):
+			return c.SendStatus(fiber.StatusOK)
+		}
+	})
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/slow", nil), -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("expected 504 on context timeout, got %d", resp.StatusCode)
 	}
 }

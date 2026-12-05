@@ -29,19 +29,8 @@ REVOKE ALL ON FUNCTION public.resolve_verified_domain_tenant(VARCHAR) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.resolve_verified_domain_tenant(VARCHAR) TO apigateway_runtime;
 
 GRANT USAGE ON SCHEMA public TO apigateway_runtime;
-GRANT SELECT ON TABLE public.tenants TO apigateway_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
-    public.upstreams,
-    public.upstream_targets,
-    public.routes,
-    public.route_rate_limits,
-    public.route_versions,
-    public.route_domains,
-    public.api_keys,
-    public.route_audit_logs,
-    public.tenant_config_versions,
-    public.config_outbox
-TO apigateway_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO apigateway_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO apigateway_runtime;
 -- +goose StatementEnd
 
 -- +goose Down

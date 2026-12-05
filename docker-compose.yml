@@ -37,6 +37,20 @@ services:
     networks:
       - internal-net
 
+  db-migrator:
+    build:
+      context: .
+      dockerfile: services/migrator/Dockerfile
+    container_name: apigateway_db_migrator
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}}
+    networks:
+      - internal-net
+
   auth-service:
     build:
       context: .
@@ -48,9 +62,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      db-migrator:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-development}
       AUTH_PORT: ${AUTH_PORT:-8081}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       JWT_SECRET: ${JWT_SECRET:-super-secret-production-grade-hmac-key-256bit}
@@ -65,6 +82,7 @@ services:
       retries: 5
       start_period: 10s
     networks:
+      - edge-net
       - internal-net
 
   risk-service:
@@ -78,9 +96,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      db-migrator:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-development}
       RISK_PORT: ${RISK_PORT:-8082}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       JWT_SECRET: ${JWT_SECRET:-super-secret-production-grade-hmac-key-256bit}
@@ -97,6 +118,7 @@ services:
       retries: 5
       start_period: 10s
     networks:
+      - edge-net
       - internal-net
 
   control-service:
@@ -110,9 +132,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      db-migrator:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-development}
       CONTROL_PORT: ${CONTROL_PORT:-8083}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       JWT_SECRET: ${JWT_SECRET:-super-secret-production-grade-hmac-key-256bit}
@@ -129,6 +154,7 @@ services:
       retries: 5
       start_period: 10s
     networks:
+      - edge-net
       - internal-net
 
   gateway:

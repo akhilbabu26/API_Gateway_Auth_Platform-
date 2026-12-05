@@ -95,11 +95,10 @@ func TestTelemetryEndpoint(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/telemetry", bytes.NewReader(badBody))
 		req.Header.Set("X-Tenant-ID", tenantID.String())
 		req.Header.Set("X-Service-Auth", "Bearer "+tok)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
+		code, _, _ := mustTestRequest(t, r, req)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 when unknown field client_ip supplied, got %d", rec.Code)
+		if code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when unknown field client_ip supplied, got %d", code)
 		}
 	})
 
@@ -111,14 +110,13 @@ func TestTelemetryEndpoint(t *testing.T) {
 		req1.Header.Set("X-Service-Auth", "Bearer "+tok)
 		req1.Header.Set("X-Forwarded-For", "203.0.113.42, 10.0.0.1")
 		req1.Header.Set("Idempotency-Key", "tel-idem-1")
-		rec1 := httptest.NewRecorder()
-		r.ServeHTTP(rec1, req1)
+		code1, _, body1 := mustTestRequest(t, r, req1)
 
-		if rec1.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d: %s", rec1.Code, rec1.Body.String())
+		if code1 != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", code1, string(body1))
 		}
 		var resp1 service.IngestTelemetryResult
-		if err := json.Unmarshal(rec1.Body.Bytes(), &resp1); err != nil {
+		if err := json.Unmarshal(body1, &resp1); err != nil {
 			t.Fatalf("unmarshal response: %v", err)
 		}
 		if resp1.Event.ClientIP == nil || resp1.Event.ClientIP.String() != "203.0.113.42" {
@@ -130,11 +128,10 @@ func TestTelemetryEndpoint(t *testing.T) {
 		req2.Header.Set("X-Tenant-ID", tenantID.String())
 		req2.Header.Set("X-Service-Auth", "Bearer "+tok)
 		req2.Header.Set("Idempotency-Key", "tel-idem-1")
-		rec2 := httptest.NewRecorder()
-		r.ServeHTTP(rec2, req2)
+		code2, hdr2, _ := mustTestRequest(t, r, req2)
 
-		if rec2.Code != http.StatusOK || rec2.Header().Get("X-Idempotent-Replay") != "true" {
-			t.Fatalf("expected 200 with X-Idempotent-Replay: true, got %d (header=%q)", rec2.Code, rec2.Header().Get("X-Idempotent-Replay"))
+		if code2 != http.StatusOK || hdr2.Get("X-Idempotent-Replay") != "true" {
+			t.Fatalf("expected 200 with X-Idempotent-Replay: true, got %d (header=%q)", code2, hdr2.Get("X-Idempotent-Replay"))
 		}
 	})
 }

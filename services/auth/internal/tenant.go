@@ -2,15 +2,13 @@ package internal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -125,50 +123,46 @@ func (r *TenantRepository) Active(ctx context.Context, id uuid.UUID) (bool, erro
 	return active, err
 }
 
-type tenantContextKey struct{}
+const (
+	tenantLocalKey = "auth_tenant_id"
+	claimsLocalKey = "auth_claims"
+)
 
-func TenantIDFromContext(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(tenantContextKey{}).(uuid.UUID)
-	return id, ok
+func TenantIDFromContext(c *fiber.Ctx) (uuid.UUID, bool) {
+	id, ok := c.Locals(tenantLocalKey).(uuid.UUID)
+	return id, ok && id != uuid.Nil
 }
+
 func TenantIdentity(manager interface {
 	ValidateAccessToken(string) (*jwt.Claims, error)
-}, repo *TenantRepository) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			parts := strings.Fields(r.Header.Get("Authorization"))
-			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				writeError(w, http.StatusUnauthorized, "bearer token required")
-				return
-			}
-			claims, err := manager.ValidateAccessToken(parts[1])
-			if err != nil || claims.TenantID == uuid.Nil || claims.UserID == uuid.Nil {
-				writeError(w, http.StatusUnauthorized, "invalid access token")
-				return
-			}
-			active, err := repo.Active(r.Context(), claims.TenantID)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to validate tenant")
-				return
-			}
-			// Preserve a narrow recovery path for an already-issued tenant admin token.
-			// No profile or resource access is granted while suspended.
-			statusRecovery := r.Method == http.MethodPatch && strings.HasSuffix(strings.TrimRight(r.URL.Path, "/"), "/status")
-			if !active && !statusRecovery {
-				writeError(w, http.StatusForbidden, "tenant is inactive")
-				return
-			}
-			ctx := context.WithValue(r.Context(), tenantContextKey{}, claims.TenantID)
-			ctx = context.WithValue(ctx, claimsContextKey{}, claims)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+}, repo *TenantRepository) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		parts := strings.Fields(c.Get("Authorization"))
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			return writeError(c, fiber.StatusUnauthorized, "bearer token required")
+		}
+		claims, err := manager.ValidateAccessToken(parts[1])
+		if err != nil || claims.TenantID == uuid.Nil || claims.UserID == uuid.Nil {
+			return writeError(c, fiber.StatusUnauthorized, "invalid access token")
+		}
+		active, err := repo.Active(c.UserContext(), claims.TenantID)
+		if err != nil {
+			return writeError(c, fiber.StatusInternalServerError, "failed to validate tenant")
+		}
+		// Preserve a narrow recovery path for an already-issued tenant admin token.
+		// No profile or resource access is granted while suspended.
+		statusRecovery := c.Method() == fiber.MethodPatch && strings.HasSuffix(strings.TrimRight(c.Path(), "/"), "/status")
+		if !active && !statusRecovery {
+			return writeError(c, fiber.StatusForbidden, "tenant is inactive")
+		}
+		c.Locals(tenantLocalKey, claims.TenantID)
+		c.Locals(claimsLocalKey, claims)
+		return c.Next()
 	}
 }
 
-type claimsContextKey struct{}
-
-func ClaimsFromContext(ctx context.Context) (*jwt.Claims, bool) {
-	claims, ok := ctx.Value(claimsContextKey{}).(*jwt.Claims)
+func ClaimsFromContext(c *fiber.Ctx) (*jwt.Claims, bool) {
+	claims, ok := c.Locals(claimsLocalKey).(*jwt.Claims)
 	return claims, ok
 }
 
@@ -188,113 +182,101 @@ type tenantRegisterRequest struct {
 	OwnerPassword string `json:"owner_password"`
 }
 
-func (h *TenantHandler) Register(w http.ResponseWriter, r *http.Request) {
+func (h *TenantHandler) Register(c *fiber.Ctx) error {
 	var req tenantRegisterRequest
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req) != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
+	if len(c.Body()) > 1<<20 || decodeJSON(c, &req) != nil {
+		return writeError(c, fiber.StatusBadRequest, "invalid request body")
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Slug = strings.ToLower(strings.TrimSpace(req.Slug))
 	req.OwnerEmail = strings.ToLower(strings.TrimSpace(req.OwnerEmail))
 	if len(req.Name) < 2 || len(req.Name) > 100 || !tenantSlugPattern.MatchString(req.Slug) || !emailRegex.MatchString(req.OwnerEmail) || len(req.OwnerPassword) < 8 {
-		writeError(w, http.StatusBadRequest, "name, slug, valid owner_email, and owner_password of at least 8 characters are required")
-		return
+		return writeError(c, fiber.StatusBadRequest, "name, slug, valid owner_email, and owner_password of at least 8 characters are required")
 	}
 	hash, err := h.hasher.HashPassword(req.OwnerPassword)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to secure owner credentials")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "failed to secure owner credentials")
 	}
-	tenant, user, err := h.repo.Register(r.Context(), req.Name, req.Slug, req.OwnerEmail, hash)
+	tenant, user, err := h.repo.Register(c.UserContext(), req.Name, req.Slug, req.OwnerEmail, hash)
 	if errors.Is(err, ErrTenantAlreadyExists) {
-		writeError(w, http.StatusConflict, "tenant identifier or owner email is already in use")
-		return
+		return writeError(c, fiber.StatusConflict, "tenant identifier or owner email is already in use")
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "tenant registration failed")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "tenant registration failed")
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"tenant": tenant, "owner": map[string]any{"user_id": user.ID, "email": user.Email, "status": user.Status}})
+	return writeJSON(c, fiber.StatusCreated, fiber.Map{"tenant": tenant, "owner": fiber.Map{"user_id": user.ID, "email": user.Email, "status": user.Status}})
 }
-func (h *TenantHandler) Me(w http.ResponseWriter, r *http.Request) {
-	id, _ := TenantIDFromContext(r.Context())
-	h.get(w, r, id)
+
+func (h *TenantHandler) Me(c *fiber.Ctx) error {
+	id, _ := TenantIDFromContext(c)
+	return h.get(c, id)
 }
-func (h *TenantHandler) Get(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
+
+func (h *TenantHandler) Get(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid tenant id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "invalid tenant id")
 	}
-	current, _ := TenantIDFromContext(r.Context())
+	current, _ := TenantIDFromContext(c)
 	if current != id {
-		writeError(w, http.StatusNotFound, "tenant not found")
-		return
+		return writeError(c, fiber.StatusNotFound, "tenant not found")
 	}
-	h.get(w, r, id)
+	return h.get(c, id)
 }
-func (h *TenantHandler) get(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	tenant, err := h.repo.Get(r.Context(), id)
+
+func (h *TenantHandler) get(c *fiber.Ctx, id uuid.UUID) error {
+	tenant, err := h.repo.Get(c.UserContext(), id)
 	if errors.Is(err, ErrTenantNotFound) {
-		writeError(w, http.StatusNotFound, "tenant not found")
-		return
+		return writeError(c, fiber.StatusNotFound, "tenant not found")
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to retrieve tenant")
-		return
+		return writeError(c, fiber.StatusInternalServerError, "failed to retrieve tenant")
 	}
-	writeJSON(w, http.StatusOK, tenant)
+	return writeJSON(c, fiber.StatusOK, tenant)
 }
-func (h *TenantHandler) Update(w http.ResponseWriter, r *http.Request) {
-	claims, _ := ClaimsFromContext(r.Context())
+
+func (h *TenantHandler) Update(c *fiber.Ctx) error {
+	claims, _ := ClaimsFromContext(c)
 	if !isTenantAdmin(claims) {
-		writeError(w, http.StatusForbidden, "tenant administrator access required")
-		return
+		return writeError(c, fiber.StatusForbidden, "tenant administrator access required")
 	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	current, _ := TenantIDFromContext(r.Context())
+	id, err := uuid.Parse(c.Params("id"))
+	current, _ := TenantIDFromContext(c)
 	if err != nil || id != current {
-		writeError(w, http.StatusNotFound, "tenant not found")
-		return
+		return writeError(c, fiber.StatusNotFound, "tenant not found")
 	}
 	var req struct {
 		Name string `json:"name"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req) != nil || len(strings.TrimSpace(req.Name)) < 2 || len(strings.TrimSpace(req.Name)) > 100 {
-		writeError(w, http.StatusBadRequest, "valid tenant name is required")
-		return
+	if len(c.Body()) > 1<<20 || decodeJSON(c, &req) != nil || len(strings.TrimSpace(req.Name)) < 2 || len(strings.TrimSpace(req.Name)) > 100 {
+		return writeError(c, fiber.StatusBadRequest, "valid tenant name is required")
 	}
-	if err := h.repo.Update(r.Context(), id, strings.TrimSpace(req.Name)); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update tenant")
-		return
+	if err := h.repo.Update(c.UserContext(), id, strings.TrimSpace(req.Name)); err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "failed to update tenant")
 	}
-	h.get(w, r, id)
+	return h.get(c, id)
 }
-func (h *TenantHandler) Status(w http.ResponseWriter, r *http.Request) {
-	claims, _ := ClaimsFromContext(r.Context())
+
+func (h *TenantHandler) Status(c *fiber.Ctx) error {
+	claims, _ := ClaimsFromContext(c)
 	if !isTenantAdmin(claims) {
-		writeError(w, http.StatusForbidden, "tenant administrator access required")
-		return
+		return writeError(c, fiber.StatusForbidden, "tenant administrator access required")
 	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	current, _ := TenantIDFromContext(r.Context())
+	id, err := uuid.Parse(c.Params("id"))
+	current, _ := TenantIDFromContext(c)
 	if err != nil || id != current {
-		writeError(w, http.StatusNotFound, "tenant not found")
-		return
+		return writeError(c, fiber.StatusNotFound, "tenant not found")
 	}
 	var req struct {
 		Status string `json:"status"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req) != nil || (req.Status != "ACTIVE" && req.Status != "SUSPENDED") {
-		writeError(w, http.StatusBadRequest, "status must be ACTIVE or SUSPENDED")
-		return
+	if len(c.Body()) > 1<<20 || decodeJSON(c, &req) != nil || (req.Status != "ACTIVE" && req.Status != "SUSPENDED") {
+		return writeError(c, fiber.StatusBadRequest, "status must be ACTIVE or SUSPENDED")
 	}
-	if err := h.repo.SetStatus(r.Context(), id, req.Status); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update tenant status")
-		return
+	if err := h.repo.SetStatus(c.UserContext(), id, req.Status); err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "failed to update tenant status")
 	}
-	h.get(w, r, id)
+	return h.get(c, id)
 }
 func isTenantAdmin(claims *jwt.Claims) bool {
 	if claims == nil {
