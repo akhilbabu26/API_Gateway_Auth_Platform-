@@ -2,17 +2,21 @@
 -- +goose StatementBegin
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- Ensure tenants table exists when running standalone or in isolated test DBs
+-- Ensure tenants table exists when running standalone or in isolated test DBs.
+-- Compatible with Auth 003_tenant_management.sql (which sets tenants.slug NOT NULL).
 CREATE TABLE IF NOT EXISTS tenants (
     tenant_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(100) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS slug VARCHAR(63);
 
-INSERT INTO tenants (tenant_id, name, status)
-VALUES ('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'Default Tenant', 'ACTIVE')
-ON CONFLICT (tenant_id) DO NOTHING;
+INSERT INTO tenants (tenant_id, name, slug, status)
+SELECT 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'Default Tenant', 'default-tenant', 'ACTIVE'
+WHERE NOT EXISTS (
+    SELECT 1 FROM tenants WHERE tenant_id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
+);
 
 -- 1. Devices
 CREATE TABLE IF NOT EXISTS devices (

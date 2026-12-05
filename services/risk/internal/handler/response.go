@@ -1,48 +1,65 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
+	"io"
 
 	platformerrs "platform/errors"
 	"risk/internal/service"
+
+	"github.com/gofiber/fiber/v2"
 )
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+func writeJSON(c *fiber.Ctx, status int, payload any) error {
+	return c.Status(status).JSON(payload)
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{
+func writeError(c *fiber.Ctx, status int, code, message string) error {
+	return writeJSON(c, status, fiber.Map{
 		"error":   code,
 		"message": message,
 	})
 }
 
-func mapServiceError(w http.ResponseWriter, err error) {
+func decodeStrictJSON(c *fiber.Ctx, maxBytes int, dst any) error {
+	body := c.Body()
+	if len(body) > maxBytes {
+		return errors.New("payload too large")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("unexpected trailing JSON content")
+	}
+	return nil
+}
+
+func mapServiceError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, platformerrs.ErrBadRequest):
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return writeError(c, fiber.StatusBadRequest, "BAD_REQUEST", err.Error())
 	case errors.Is(err, platformerrs.ErrUnauthorized):
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", err.Error())
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", err.Error())
 	case errors.Is(err, platformerrs.ErrForbidden):
-		writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return writeError(c, fiber.StatusForbidden, "FORBIDDEN", err.Error())
 	case errors.Is(err, platformerrs.ErrNotFound):
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "resource not found")
+		return writeError(c, fiber.StatusNotFound, "NOT_FOUND", "resource not found")
 	case errors.Is(err, platformerrs.ErrConflict):
-		writeError(w, http.StatusConflict, "CONFLICT", err.Error())
+		return writeError(c, fiber.StatusConflict, "CONFLICT", err.Error())
 	case errors.Is(err, service.ErrIdempotencyMismatch):
-		writeError(w, http.StatusConflict, "IDEMPOTENCY_KEY_REUSE_MISMATCH", err.Error())
+		return writeError(c, fiber.StatusConflict, "IDEMPOTENCY_KEY_REUSE_MISMATCH", err.Error())
 	case errors.Is(err, service.ErrInvalidRule):
-		writeError(w, http.StatusUnprocessableEntity, "INVALID_RULE", err.Error())
+		return writeError(c, fiber.StatusUnprocessableEntity, "INVALID_RULE", err.Error())
 	case errors.Is(err, service.ErrInvalidPolicy):
-		writeError(w, http.StatusUnprocessableEntity, "INVALID_POLICY", err.Error())
+		return writeError(c, fiber.StatusUnprocessableEntity, "INVALID_POLICY", err.Error())
 	case errors.Is(err, platformerrs.ErrRateLimitExceeded):
-		writeError(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", err.Error())
+		return writeError(c, fiber.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", err.Error())
 	default:
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected internal error occurred")
+		return writeError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected internal error occurred")
 	}
 }

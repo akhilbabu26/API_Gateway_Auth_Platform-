@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	golangjwt "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
@@ -25,27 +26,29 @@ func newTestTokenManager(t *testing.T, accessTTL time.Duration) *jwt.TokenManage
 
 func TestJWTAuth_MissingAuthorizationHeader(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
-
 	nextCalled := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error {
 		nextCalled = true
+		return c.SendStatus(fiber.StatusOK)
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	rec := httptest.NewRecorder()
-
-	mw(next).ServeHTTP(rec, req)
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
 	if nextCalled {
 		t.Error("expected next handler not to be called")
 	}
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 
 	var errResp errorResponse
-	if err := json.NewDecoder(rec.Body).Decode(&errResp); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
 		t.Fatalf("failed to decode response JSON: %v", err)
 	}
 	if errResp.Error != "Unauthorized" {
@@ -58,7 +61,6 @@ func TestJWTAuth_MissingAuthorizationHeader(t *testing.T) {
 
 func TestJWTAuth_MalformedAuthorizationHeader(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
 
 	cases := []struct {
 		name        string
@@ -85,25 +87,29 @@ func TestJWTAuth_MalformedAuthorizationHeader(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			nextCalled := false
-			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			app := fiber.New()
+			app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error {
 				nextCalled = true
+				return c.SendStatus(fiber.StatusOK)
 			})
 
 			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 			req.Header.Set("Authorization", tc.headerVal)
-			rec := httptest.NewRecorder()
-
-			mw(next).ServeHTTP(rec, req)
+			resp, err := app.Test(req, -1)
+			if err != nil {
+				t.Fatalf("app.Test failed: %v", err)
+			}
+			defer resp.Body.Close()
 
 			if nextCalled {
 				t.Error("expected next handler not to be called")
 			}
-			if rec.Code != http.StatusUnauthorized {
-				t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 			}
 
 			var errResp errorResponse
-			if err := json.NewDecoder(rec.Body).Decode(&errResp); err != nil {
+			if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
 				t.Fatalf("failed to decode response JSON: %v", err)
 			}
 			if errResp.Message != tc.expectedMsg {
@@ -115,7 +121,6 @@ func TestJWTAuth_MalformedAuthorizationHeader(t *testing.T) {
 
 func TestJWTAuth_ValidToken(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
 
 	userID := uuid.New()
 	tenantID := uuid.New()
@@ -129,27 +134,30 @@ func TestJWTAuth_ValidToken(t *testing.T) {
 
 	var capturedClaims *jwt.Claims
 	nextCalled := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error {
 		nextCalled = true
-		claims, ok := ClaimsFromContext(r.Context())
+		claims, ok := ClaimsFromContext(c.UserContext())
 		if !ok {
 			t.Error("ClaimsFromContext returned false")
 		}
 		capturedClaims = claims
-		w.WriteHeader(http.StatusOK)
+		return c.SendStatus(fiber.StatusOK)
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
-
-	mw(next).ServeHTTP(rec, req)
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
 	if !nextCalled {
 		t.Error("expected next handler to be called")
 	}
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200", rec.Code)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", resp.StatusCode)
 	}
 	if capturedClaims == nil {
 		t.Fatal("expected claims in context to be non-nil")
@@ -170,9 +178,9 @@ func TestJWTAuth_ValidToken(t *testing.T) {
 
 func TestJWTAuth_ExpiredToken(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
-	// Create an expired token manually using standard claims
 	claims := jwt.Claims{
 		UserID:   uuid.New(),
 		TenantID: uuid.New(),
@@ -193,15 +201,17 @@ func TestJWTAuth_ExpiredToken(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 	var errResp errorResponse
-	_ = json.NewDecoder(rec.Body).Decode(&errResp)
+	_ = json.NewDecoder(resp.Body).Decode(&errResp)
 	if errResp.Message != "access token has expired" {
 		t.Errorf("Message = %q, want 'access token has expired'", errResp.Message)
 	}
@@ -209,55 +219,57 @@ func TestJWTAuth_ExpiredToken(t *testing.T) {
 
 func TestJWTAuth_TamperedToken(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
 	tokenStr, err := tm.GenerateAccessToken(uuid.New(), uuid.New(), "user@example.com", []string{"user"})
 	if err != nil {
 		t.Fatalf("failed to generate token: %v", err)
 	}
-
-	// Tamper with the signature bytes
 	tampered := tokenStr[:len(tokenStr)-4] + "xxxx"
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tampered)
-	rec := httptest.NewRecorder()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 	var errResp errorResponse
-	_ = json.NewDecoder(rec.Body).Decode(&errResp)
+	_ = json.NewDecoder(resp.Body).Decode(&errResp)
 	if errResp.Message != "invalid or tampered access token" {
 		t.Errorf("Message = %q, want 'invalid or tampered access token'", errResp.Message)
 	}
 }
 
 func TestJWTAuth_MismatchedIssuer(t *testing.T) {
-	// Token signed by foreign token manager with different issuer
 	foreignTM := jwt.NewTokenManager(testSecret, "rogue-issuer", 15*time.Minute, 7*24*time.Hour)
 	tokenStr, err := foreignTM.GenerateAccessToken(uuid.New(), uuid.New(), "user@example.com", []string{"user"})
 	if err != nil {
 		t.Fatalf("failed to generate token: %v", err)
 	}
 
-	// Gateway expecting testIssuer
 	gatewayTM := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(gatewayTM, testIssuer)
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(gatewayTM, testIssuer), func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 	var errResp errorResponse
-	_ = json.NewDecoder(rec.Body).Decode(&errResp)
+	_ = json.NewDecoder(resp.Body).Decode(&errResp)
 	if errResp.Message != "invalid token issuer" {
 		t.Errorf("Message = %q, want 'invalid token issuer'", errResp.Message)
 	}
@@ -265,9 +277,9 @@ func TestJWTAuth_MismatchedIssuer(t *testing.T) {
 
 func TestJWTAuth_NilUserID(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
-	// Token with uuid.Nil UserID
 	tokenStr, err := tm.GenerateAccessToken(uuid.Nil, uuid.New(), "user@example.com", []string{"user"})
 	if err != nil {
 		t.Fatalf("failed to generate token: %v", err)
@@ -275,15 +287,17 @@ func TestJWTAuth_NilUserID(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 	var errResp errorResponse
-	_ = json.NewDecoder(rec.Body).Decode(&errResp)
+	_ = json.NewDecoder(resp.Body).Decode(&errResp)
 	if errResp.Message != "invalid token: missing or zero user id" {
 		t.Errorf("Message = %q, want 'invalid token: missing or zero user id'", errResp.Message)
 	}
@@ -291,9 +305,9 @@ func TestJWTAuth_NilUserID(t *testing.T) {
 
 func TestJWTAuth_NilTenantID(t *testing.T) {
 	tm := newTestTokenManager(t, 15*time.Minute)
-	mw := JWTAuth(tm, testIssuer)
+	app := fiber.New()
+	app.Get("/protected", JWTAuth(tm, testIssuer), func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
-	// Token with uuid.Nil TenantID
 	tokenStr, err := tm.GenerateAccessToken(uuid.New(), uuid.Nil, "user@example.com", []string{"user"})
 	if err != nil {
 		t.Fatalf("failed to generate token: %v", err)
@@ -301,15 +315,17 @@ func TestJWTAuth_NilTenantID(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 	var errResp errorResponse
-	_ = json.NewDecoder(rec.Body).Decode(&errResp)
+	_ = json.NewDecoder(resp.Body).Decode(&errResp)
 	if errResp.Message != "invalid token: missing or zero tenant id" {
 		t.Errorf("Message = %q, want 'invalid token: missing or zero tenant id'", errResp.Message)
 	}

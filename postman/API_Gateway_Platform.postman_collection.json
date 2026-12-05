@@ -1,0 +1,4233 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c",
+    "description": "Complete Postman v2.1 collection for Gateway (:8080), Auth (:8081), Risk (:8082), and Control (:8083) services.",
+    "name": "Go Multi-Tenant API Gateway Platform",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 — Health Checks",
+      "description": "Liveness, readiness, and metrics endpoints across Gateway, Auth, Control, and Risk services.",
+      "item": [
+        {
+          "name": "Gateway Liveness (/healthz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{base_url}}/healthz",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Public Gateway liveness probe."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Service is api-gateway', () =\u003e { pm.expect(pm.response.json().service).to.eql('api-gateway'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway Readiness (/readyz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{base_url}}/readyz",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "readyz"
+              ]
+            },
+            "description": "Public Gateway readiness probe."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status is READY', () =\u003e { pm.expect(pm.response.json().status).to.eql('READY'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Auth Liveness (/healthz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{auth_base_url}}/healthz",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Dev-only Auth Service liveness probe (internal-only in prod)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Auth Readiness (/readyz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{auth_base_url}}/readyz",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "readyz"
+              ]
+            },
+            "description": "Dev-only Auth Service readiness probe (PostgreSQL \u0026 Redis)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control Liveness (/healthz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{control_base_url}}/healthz",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Dev-only Control Service liveness probe (internal-only in prod)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control Readiness (/readyz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{control_base_url}}/readyz",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "readyz"
+              ]
+            },
+            "description": "Dev-only Control Service readiness probe (PostgreSQL)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Risk Liveness (/healthz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{risk_base_url}}/healthz",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Dev-only Risk Engine liveness probe (internal-only in prod)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Risk Readiness (/readyz)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{risk_base_url}}/readyz",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "readyz"
+              ]
+            },
+            "description": "Dev-only Risk Engine readiness probe (PostgreSQL \u0026 Redis)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Risk Prometheus Metrics (/metrics)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{risk_base_url}}/metrics",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "metrics"
+              ]
+            },
+            "description": "Dev-only Risk Engine Prometheus metrics."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Metrics returned', () =\u003e { pm.expect(pm.response.text()).to.include('go_'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 — Tenant Management",
+      "description": "Tenant registration and management on Auth Service ({{auth_base_url}}/tenants/*; internal-only in prod).",
+      "item": [
+        {
+          "name": "Register Tenant A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Corp {{tenant_a_slug}}\",\n  \"owner_email\": \"{{tenant_a_email}}\",\n  \"owner_password\": \"{{test_password}}\",\n  \"slug\": \"{{tenant_a_slug}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/register",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "register"
+              ]
+            },
+            "description": "Creates Tenant A and its owner user. Saves tenant_a_id, tenant_a_slug, tenant_a_email."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = Math.random().toString(36).substring(2, 8); pm.environment.set('tenant_a_slug', 'acme-' + r); pm.environment.set('tenant_a_email', 'owner-' + r + '@acme.test'); if (!pm.environment.get('test_password')) pm.environment.set('test_password', 'Str0ngP@ssword!2026');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); const tid = j.tenant_id || (j.tenant \u0026\u0026 j.tenant.tenant_id); pm.test('tenant_a_id returned', () =\u003e { pm.expect(tid).to.be.a('string').and.not.empty; }); if (tid) pm.environment.set('tenant_a_id', tid);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Tenant B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Beta Corp {{tenant_b_slug}}\",\n  \"owner_email\": \"{{tenant_b_email}}\",\n  \"owner_password\": \"{{test_password}}\",\n  \"slug\": \"{{tenant_b_slug}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/register",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "register"
+              ]
+            },
+            "description": "Creates independent Tenant B for cross-tenant isolation tests."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = Math.random().toString(36).substring(2, 8); pm.environment.set('tenant_b_slug', 'beta-' + r); pm.environment.set('tenant_b_email', 'owner-' + r + '@beta.test');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); const tid = j.tenant_id || (j.tenant \u0026\u0026 j.tenant.tenant_id); pm.test('tenant_b_id returned', () =\u003e { pm.expect(tid).to.be.a('string').and.not.empty; }); if (tid) pm.environment.set('tenant_b_id', tid);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Current Tenant (/tenants/me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/me",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "me"
+              ]
+            },
+            "description": "Returns authenticated user's tenant."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Matches tenant_a_id', () =\u003e { pm.expect(pm.response.json().tenant_id).to.eql(pm.environment.get('tenant_a_id')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Tenant by ID (/tenants/{id})",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/{{tenant_a_id}}",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "{{tenant_a_id}}"
+              ]
+            },
+            "description": "Fetches Tenant A by UUID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Tenant Name (PATCH /tenants/{id})",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Corp Updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/{{tenant_a_id}}",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "{{tenant_a_id}}"
+              ]
+            },
+            "description": "Updates Tenant A name."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Tenant Status (PATCH /tenants/{id}/status)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{auth_base_url}}/tenants/{{tenant_a_id}}/status",
+              "host": [
+                "{{auth_base_url}}"
+              ],
+              "path": [
+                "tenants",
+                "{{tenant_a_id}}",
+                "status"
+              ]
+            },
+            "description": "Updates Tenant A status (ACTIVE/SUSPENDED)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 — Authentication",
+      "description": "User registration, email verification, login, refresh, password reset, and logout via Gateway.",
+      "item": [
+        {
+          "name": "Login Tenant A Owner (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{tenant_a_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in Tenant A owner through Gateway. Saves access_token and refresh_token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json(); pm.test('Tokens present', () =\u003e { pm.expect(j.access_token).to.be.a('string'); pm.expect(j.refresh_token).to.be.a('string'); }); if (j.access_token) pm.environment.set('access_token', j.access_token); if (j.refresh_token) pm.environment.set('refresh_token', j.refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Tenant B Owner (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_b_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{tenant_b_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in Tenant B owner through Gateway. Saves tenant_b_access_token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json(); if (j.access_token) pm.environment.set('tenant_b_access_token', j.access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Member User (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{member_email}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registers a member user under Tenant A. Check auth-service logs for OTP."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('member_email', 'member-' + Date.now() + '@acme.test');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,201]', function () { pm.expect(pm.response.code).to.be.oneOf([200,201]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resend Verification Email (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{member_email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/resend-verification",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "resend-verification"
+              ]
+            },
+            "description": "Resends 6-digit verification OTP."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Email (Manual OTP Prerequisite)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{verification_code}}\",\n  \"email\": \"{{member_email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/verify-email",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify-email"
+              ]
+            },
+            "description": "Prerequisite: set {{verification_code}} from `docker compose logs auth-service`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,400]', function () { pm.expect(pm.response.code).to.be.oneOf([200,400]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh Access Token (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Rotates refresh_token and updates access_token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json(); if (j.access_token) pm.environment.set('access_token', j.access_token); if (j.refresh_token) pm.environment.set('refresh_token', j.refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forgot Password (via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{member_email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/forgot-password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "description": "Initiates password reset OTP flow."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset Password (Manual OTP Prerequisite)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{verification_code}}\",\n  \"email\": \"{{member_email}}\",\n  \"new_password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/reset-password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "reset-password"
+              ]
+            },
+            "description": "Prerequisite: set {{verification_code}} from auth-service logs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,400]', function () { pm.expect(pm.response.code).to.be.oneOf([200,400]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout (/auth/logout via Gateway)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes refresh_token (re-login afterward if running later requests)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 — Control Plane: Upstreams",
+      "description": "Upstream \u0026 target CRUD on Control Service ({{control_base_url}}/v1/upstreams*). Note: GET /v1/upstreams/{id} is not implemented; use GET /v1/upstreams.",
+      "item": [
+        {
+          "name": "Create Upstream",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cb_cooldown_ms\": 30000,\n  \"cb_failure_threshold\": 5,\n  \"cb_half_open_max_calls\": 2,\n  \"health_check_path\": \"/healthz\",\n  \"lb_strategy\": \"round_robin\",\n  \"max_retries\": 1,\n  \"name\": \"demo-upstream\",\n  \"timeout_ms\": 3000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams"
+              ]
+            },
+            "description": "Registers upstream for Tenant A."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); pm.test('upstream_id returned', () =\u003e { pm.expect(j.upstream_id).to.be.a('string'); }); if (j.upstream_id) pm.environment.set('upstream_id', j.upstream_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Upstreams",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams"
+              ]
+            },
+            "description": "Lists Tenant A upstreams."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Array returned', () =\u003e { pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Upstream",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cb_cooldown_ms\": 30000,\n  \"cb_failure_threshold\": 5,\n  \"cb_half_open_max_calls\": 2,\n  \"health_check_path\": \"/healthz\",\n  \"lb_strategy\": \"weighted_round_robin\",\n  \"max_retries\": 1,\n  \"name\": \"demo-upstream\",\n  \"timeout_ms\": 4000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}"
+              ]
+            },
+            "description": "Updates upstream configuration."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Upstream Target",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_url\": \"https://httpbin.org\",\n  \"weight\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}/targets",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}",
+                "targets"
+              ]
+            },
+            "description": "Adds public HTTPS target to upstream_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); if (j.target_id) pm.environment.set('target_id', j.target_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Upstream Targets",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}/targets",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}",
+                "targets"
+              ]
+            },
+            "description": "Lists targets for upstream_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Upstream Target",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": true,\n  \"weight\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}/targets/{{target_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}",
+                "targets",
+                "{{target_id}}"
+              ]
+            },
+            "description": "Updates target weight \u0026 active status."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 — Control Plane: Routes",
+      "description": "Route CRUD, activation, versioning, and rollback. Note: GET /v1/routes/{id} is not implemented; use GET /v1/routes.",
+      "item": [
+        {
+          "name": "Create Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"auth_mode\": \"jwt\",\n  \"host\": \"*\",\n  \"http_method\": \"GET\",\n  \"name\": \"demo-items-route\",\n  \"path_pattern\": \"{{dynamic_route_path}}\",\n  \"rewrite_path\": \"/anything/items\",\n  \"risk_enabled\": false,\n  \"risk_fail_mode\": \"open\",\n  \"strip_prefix\": \"/api/demo\",\n  \"upstream_id\": \"{{upstream_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Creates dynamic route mapped to upstream_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); pm.test('route_id returned', () =\u003e { pm.expect(j.route_id).to.be.a('string'); }); if (j.route_id) pm.environment.set('route_id', j.route_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Routes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Lists Tenant A routes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Array returned', () =\u003e { pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Route",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"auth_mode\": \"jwt_or_api_key\",\n  \"host\": \"*\",\n  \"http_method\": \"GET\",\n  \"name\": \"demo-items-route\",\n  \"path_pattern\": \"{{dynamic_route_path}}\",\n  \"rewrite_path\": \"/anything/items\",\n  \"risk_enabled\": false,\n  \"risk_fail_mode\": \"open\",\n  \"strip_prefix\": \"/api/demo\",\n  \"upstream_id\": \"{{upstream_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}"
+              ]
+            },
+            "description": "Updates route and increments active_version."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set Route Status (PATCH /v1/routes/{id}/status)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/status",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "status"
+              ]
+            },
+            "description": "Activates/deactivates route_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Route Versions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/versions",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "versions"
+              ]
+            },
+            "description": "Lists route version history."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rollback Route to v1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rollback/1",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rollback",
+                "1"
+              ]
+            },
+            "description": "Rolls route_id back to version 1."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 — Control Plane: Policies and Configuration",
+      "description": "Rate limits, per-route RiskGuard toggle, domains, API keys, audit logs, and internal snapshot/resolve APIs.",
+      "item": [
+        {
+          "name": "Configure Route Rate Limit",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"failure_mode\": \"open\",\n  \"key_strategy\": \"ip\",\n  \"requests_per_window\": 5,\n  \"window_seconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rate-limit",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rate-limit"
+              ]
+            },
+            "description": "Configures per-route rate limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Toggle Route RiskGuard (PATCH /v1/routes/{id}/risk)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"risk_enabled\": false,\n  \"risk_fail_mode\": \"open\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/risk",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "risk"
+              ]
+            },
+            "description": "Configures risk_enabled and risk_fail_mode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Custom Domain",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hostname\": \"{{custom_host}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/domains",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "domains"
+              ]
+            },
+            "description": "Registers custom hostname for Tenant A."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('custom_host', 'api-' + Date.now() + '.acme.test');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.json().domain_id) pm.environment.set('domain_id', pm.response.json().domain_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Custom Domains",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/domains",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "domains"
+              ]
+            },
+            "description": "Lists custom domains for Tenant A."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Custom Domain",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/domains/{{domain_id}}/verify",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "domains",
+                "{{domain_id}}",
+                "verify"
+              ]
+            },
+            "description": "Marks domain_id as VERIFIED."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Tenant API Key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"postman-e2e-key\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/api-keys",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "api-keys"
+              ]
+            },
+            "description": "Creates API key; saves one-time plaintext_key to api_key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json(); if (j.plaintext_key) pm.environment.set('api_key', j.plaintext_key); if (j.api_key_id) pm.environment.set('api_key_id', j.api_key_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Tenant API Keys",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/api-keys",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "api-keys"
+              ]
+            },
+            "description": "Lists API key metadata."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/audit-logs?limit=20\u0026offset=0",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Lists configuration audit logs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Internal] Get Tenant Config Snapshot",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/internal/v1/tenants/{{tenant_a_id}}/snapshot",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "internal",
+                "v1",
+                "tenants",
+                "{{tenant_a_id}}",
+                "snapshot"
+              ]
+            },
+            "description": "Internal Gateway-to-Control snapshot endpoint (requires service_auth_secret)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('config_version present', () =\u003e { pm.expect(pm.response.json().config_version).to.be.a('number'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Internal] Resolve Tenant by Slug",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/internal/v1/resolve?slug={{tenant_a_slug}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "internal",
+                "v1",
+                "resolve"
+              ],
+              "query": [
+                {
+                  "key": "slug",
+                  "value": "{{tenant_a_slug}}"
+                }
+              ]
+            },
+            "description": "Internal Gateway-to-Control tenant resolve endpoint."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 — Gateway: Dynamic Routing",
+      "description": "Dynamic route matching, slug routing, auth validation, and error handling on {{base_url}}.",
+      "item": [
+        {
+          "name": "Call Dynamic Route via /t/{slug} (Valid JWT)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}?hello=world",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ],
+              "query": [
+                {
+                  "key": "hello",
+                  "value": "world"
+                }
+              ]
+            },
+            "description": "Routes through Gateway using tenant slug \u0026 Bearer JWT."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Call Dynamic Route with Valid API Key",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Requires route auth_mode=api_key or jwt_or_api_key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,401]', function () { pm.expect(pm.response.code).to.be.oneOf([200,401]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unmatched Dynamic Path (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}/api/non-existent-path",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}",
+                "api",
+                "non-existent-path"
+              ]
+            },
+            "description": "Returns 404 when no route matches."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported HTTP Method on Route (404)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "GET-only route rejects DELETE with 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SSRF-Blocked Upstream Target (502)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}/api/ssrf-test",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}",
+                "api",
+                "ssrf-test"
+              ]
+            },
+            "description": "Prerequisite: untrusted route targeting 127.0.0.1 returns 502."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [502,404]', function () { pm.expect(pm.response.code).to.be.oneOf([502,404]); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 — Rate Limiting",
+      "description": "Test IP, user, API-key, and tenant rate-limit strategies.",
+      "item": [
+        {
+          "name": "Set Strategy: IP (limit 3/60s)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"failure_mode\": \"closed\",\n  \"key_strategy\": \"ip\",\n  \"requests_per_window\": 3,\n  \"window_seconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rate-limit",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rate-limit"
+              ]
+            },
+            "description": "Configures IP-based rate limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Trigger IP Rate Limit (Send 4x -\u003e 429)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Send 4 times to verify X-RateLimit-Remaining -\u003e 0 and HTTP 429."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,429]', function () { pm.expect(pm.response.code).to.be.oneOf([200,429]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set Strategy: User (limit 3/60s)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"failure_mode\": \"closed\",\n  \"key_strategy\": \"user\",\n  \"requests_per_window\": 3,\n  \"window_seconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rate-limit",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rate-limit"
+              ]
+            },
+            "description": "Configures user-based rate limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set Strategy: API Key (limit 3/60s)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"failure_mode\": \"closed\",\n  \"key_strategy\": \"api_key\",\n  \"requests_per_window\": 3,\n  \"window_seconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rate-limit",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rate-limit"
+              ]
+            },
+            "description": "Configures API-key-based rate limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set Strategy: Tenant (limit 3/60s)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"failure_mode\": \"closed\",\n  \"key_strategy\": \"tenant\",\n  \"requests_per_window\": 3,\n  \"window_seconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/rate-limit",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "rate-limit"
+              ]
+            },
+            "description": "Configures tenant-based rate limit."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 — RiskGuard",
+      "description": "Per-route RiskGuard toggles, fail modes, and direct Risk Engine APIs (dev-only {{risk_base_url}}).",
+      "item": [
+        {
+          "name": "Enable RiskGuard on Route (fail_mode=open)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"risk_enabled\": true,\n  \"risk_fail_mode\": \"open\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/risk",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "risk"
+              ]
+            },
+            "description": "Enables RiskGuard with open failure mode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Enable RiskGuard on Route (fail_mode=closed)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"risk_enabled\": true,\n  \"risk_fail_mode\": \"closed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/risk",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "risk"
+              ]
+            },
+            "description": "Enables RiskGuard with closed failure mode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Disable RiskGuard on Route",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"risk_enabled\": false,\n  \"risk_fail_mode\": \"open\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}/risk",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "risk"
+              ]
+            },
+            "description": "Disables RiskGuard on route_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Register Device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"browser_family\": \"Chrome\",\n  \"device_model\": \"Desktop\",\n  \"fingerprint_seed\": \"postman-fp-seed-001\",\n  \"os_family\": \"Windows\",\n  \"os_version\": \"11\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/devices/register",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "devices",
+                "register"
+              ]
+            },
+            "description": "Registers a device in Risk Engine."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,201]', function () { pm.expect(pm.response.code).to.be.oneOf([200,201]); });",
+                  "if (pm.response.json().device_id) pm.environment.set('device_id', pm.response.json().device_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Get Device by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{risk_base_url}}/v1/devices/{{device_id}}",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "devices",
+                "{{device_id}}"
+              ]
+            },
+            "description": "Fetches device record."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Ingest Telemetry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_id\": \"{{device_id}}\",\n  \"telemetry\": {\n    \"browser_family\": \"Chrome\",\n    \"fingerprint_seed\": \"postman-fp-seed-001\",\n    \"is_emulator\": false,\n    \"is_rooted\": false,\n    \"network_type\": \"wifi\",\n    \"os_family\": \"Windows\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/telemetry",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "telemetry"
+              ]
+            },
+            "description": "Ingests device telemetry."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,201]', function () { pm.expect(pm.response.code).to.be.oneOf([200,201]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] List Rules",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{risk_base_url}}/v1/rules",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rules"
+              ]
+            },
+            "description": "Lists active risk rules."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Create Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"POSTMAN_EMULATOR_RULE\",\n  \"condition\": {\n    \"field\": \"is_emulator\",\n    \"operator\": \"eq\",\n    \"value\": true\n  },\n  \"name\": \"Postman Emulator Check\",\n  \"priority\": 50,\n  \"weight\": 40\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/rules",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rules"
+              ]
+            },
+            "description": "Creates a risk rule."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,201,409]', function () { pm.expect(pm.response.code).to.be.oneOf([200,201,409]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Publish New Rule Version",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"condition\": {\n    \"field\": \"is_emulator\",\n    \"operator\": \"eq\",\n    \"value\": true\n  },\n  \"name\": \"Postman Emulator Check v2\",\n  \"priority\": 40,\n  \"weight\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/rules/POSTMAN_EMULATOR_RULE",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rules",
+                "POSTMAN_EMULATOR_RULE"
+              ]
+            },
+            "description": "Publishes new rule version."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Set Rule Status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/rules/POSTMAN_EMULATOR_RULE/status",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rules",
+                "POSTMAN_EMULATOR_RULE",
+                "status"
+              ]
+            },
+            "description": "Enables/disables rule."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Publish Policy",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"block_threshold\": 75,\n  \"challenge_threshold\": 40,\n  \"http_method\": \"POST\",\n  \"priority\": 100,\n  \"route_pattern\": \"/api/payments\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/policies",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "policies"
+              ]
+            },
+            "description": "Publishes challenge/block policy thresholds."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] List Policies",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{risk_base_url}}/v1/policies",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "policies"
+              ]
+            },
+            "description": "Lists published risk policies."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Evaluate Risk (ALLOW)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "idem-allow-{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"http_method\": \"POST\",\n  \"route\": \"/api/payments\",\n  \"telemetry\": {\n    \"fingerprint_seed\": \"clean-device-1\",\n    \"is_emulator\": false,\n    \"is_rooted\": false,\n    \"os_family\": \"Windows\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/risk/evaluate",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "risk",
+                "evaluate"
+              ]
+            },
+            "description": "Evaluates clean telemetry -\u003e ALLOW."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Action is ALLOW', () =\u003e { pm.expect(pm.response.json().decision.action).to.eql('ALLOW'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Evaluate Risk (CHALLENGE/BLOCK)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "idem-block-{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"http_method\": \"POST\",\n  \"route\": \"/api/payments\",\n  \"telemetry\": {\n    \"fingerprint_seed\": \"high-risk-device-1\",\n    \"is_emulator\": true,\n    \"is_rooted\": true,\n    \"os_family\": \"Android\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/risk/evaluate",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "risk",
+                "evaluate"
+              ]
+            },
+            "description": "Evaluates emulator+rooted telemetry."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Decision returned', () =\u003e { pm.expect(pm.response.json().decision.action).to.be.oneOf(['CHALLENGE', 'BLOCK', 'ALLOW']); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Get Device Assessments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{risk_base_url}}/v1/devices/{{device_id}}/assessments",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "devices",
+                "{{device_id}}",
+                "assessments"
+              ]
+            },
+            "description": "Lists assessments for device_id."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Risk Internal] Invalid Risk Request (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer {{service_auth_token}}"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"http_method\": \"POST\",\n  \"telemetry\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{risk_base_url}}/v1/risk/evaluate",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "risk",
+                "evaluate"
+              ]
+            },
+            "description": "Invalid request body returns 400."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.environment.get('service_auth_secret');",
+                  "if (secret) {",
+                  "  const b64url = (src) =\u003e CryptoJS.enc.Base64.stringify(src).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+                  "  const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+                  "  const now = Math.floor(Date.now() / 1000);",
+                  "  const tid = pm.environment.get('tenant_a_id') || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';",
+                  "  const payload = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({",
+                  "    sub: 'postman-local-test',",
+                  "    tid: tid,",
+                  "    authorized_tenants: [tid],",
+                  "    authorized_services: ['control', 'risk'],",
+                  "    iat: now,",
+                  "    exp: now + 300",
+                  "  })));",
+                  "  const sig = b64url(CryptoJS.HmacSHA256(header + '.' + payload, secret));",
+                  "  pm.environment.set('service_auth_token', header + '.' + payload + '.' + sig);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 — Security and Multi-Tenancy",
+      "description": "Negative security and cross-tenant isolation tests.",
+      "item": [
+        {
+          "name": "Missing JWT on Protected Route (401)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Returns 401 when Authorization header is omitted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid JWT on Protected Route (401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer invalid.jwt.token"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Returns 401 for tampered JWT."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid API Key on Dynamic Route (401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "gw_invalid_key_00000"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Returns 401 for invalid X-API-Key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spoofed X-Tenant-ID Ignored (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/demo/items",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "demo",
+                "items"
+              ]
+            },
+            "description": "Gateway ignores client-supplied X-Tenant-ID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cross-Tenant JWT Rejected (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tenant_b_access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/t/{{tenant_a_slug}}{{dynamic_route_path}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "t",
+                "{{tenant_a_slug}}{{dynamic_route_path}}"
+              ]
+            },
+            "description": "Tenant B JWT calling Tenant A route returns 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control API Unauthenticated Rejected (401)",
+          "request": {
+            "method": "GET",
+            "header": null,
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Control API rejects missing Bearer JWT."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control API Cross-Tenant Isolation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tenant_b_access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Tenant B admin cannot see Tenant A routes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Tenant A route hidden from Tenant B', () =\u003e { const ids = pm.response.json().map(r =\u003e r.route_id); pm.expect(ids).to.not.include(pm.environment.get('route_id')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid X-Service-Auth on Control Internal API (401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer forged.service.token"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/internal/v1/tenants/{{tenant_a_id}}/snapshot",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "internal",
+                "v1",
+                "tenants",
+                "{{tenant_a_id}}",
+                "snapshot"
+              ]
+            },
+            "description": "Forged service token returns 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid X-Service-Auth on Risk API (401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_a_id}}"
+              },
+              {
+                "key": "X-Service-Auth",
+                "value": "Bearer forged.service.token"
+              }
+            ],
+            "url": {
+              "raw": "{{risk_base_url}}/v1/rules",
+              "host": [
+                "{{risk_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rules"
+              ]
+            },
+            "description": "Forged service token returns 401."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "11 — Error Handling and Edge Cases",
+      "description": "Malformed JSON, missing fields, invalid UUIDs, not-found resources, and duplicate conflicts.",
+      "item": [
+        {
+          "name": "Invalid JSON Body on Control API (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{ invalid json",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams"
+              ]
+            },
+            "description": "Malformed JSON returns 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing Required Fields on Create Route (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"incomplete\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Missing upstream_id \u0026 path_pattern returns 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid UUID Path Parameter (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/not-a-uuid/targets",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "not-a-uuid",
+                "targets"
+              ]
+            },
+            "description": "Invalid UUID returns 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Not-Found Route Rollback (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/00000000-0000-0000-0000-000000000001/rollback/1",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "00000000-0000-0000-0000-000000000001",
+                "rollback",
+                "1"
+              ]
+            },
+            "description": "Missing route returns 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate Route Conflict (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"auth_mode\": \"jwt\",\n  \"host\": \"*\",\n  \"http_method\": \"GET\",\n  \"name\": \"dup-route\",\n  \"path_pattern\": \"{{dynamic_route_path}}\",\n  \"upstream_id\": \"{{upstream_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Duplicate route returns 409 Conflict."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "12 — Cleanup (Manual Only)",
+      "description": "Destructive cleanup requests. Run manually after testing.",
+      "item": [
+        {
+          "name": "Revoke API Key (DELETE /v1/api-keys/{id})",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/api-keys/{{api_key_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "api-keys",
+                "{{api_key_id}}"
+              ]
+            },
+            "description": "Revokes test API key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,204]', function () { pm.expect(pm.response.code).to.be.oneOf([200,204]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Route (DELETE /v1/routes/{id})",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/routes/{{route_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}"
+              ]
+            },
+            "description": "Deletes test route."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,204]', function () { pm.expect(pm.response.code).to.be.oneOf([200,204]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Upstream Target (DELETE /v1/upstreams/{id}/targets/{tid})",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}/targets/{{target_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}",
+                "targets",
+                "{{target_id}}"
+              ]
+            },
+            "description": "Deletes test target."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,204]', function () { pm.expect(pm.response.code).to.be.oneOf([200,204]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Upstream (DELETE /v1/upstreams/{id})",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{control_base_url}}/v1/upstreams/{{upstream_id}}",
+              "host": [
+                "{{control_base_url}}"
+              ],
+              "path": [
+                "v1",
+                "upstreams",
+                "{{upstream_id}}"
+              ]
+            },
+            "description": "Deletes test upstream."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status in [200,204]', function () { pm.expect(pm.response.code).to.be.oneOf([200,204]); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

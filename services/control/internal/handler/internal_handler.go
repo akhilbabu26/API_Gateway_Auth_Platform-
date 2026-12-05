@@ -2,11 +2,10 @@ package handler
 
 import (
 	"context"
-	"net/http"
 
 	"control/internal/model"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -26,27 +25,24 @@ func NewInternalHandler(reader InternalSnapshotReader) *InternalHandler {
 	return &InternalHandler{reader: reader}
 }
 
-func (h *InternalHandler) GetTenantSnapshot(w http.ResponseWriter, r *http.Request) {
-	tenantID, err := uuid.Parse(chi.URLParam(r, "tenantId"))
+func (h *InternalHandler) GetTenantSnapshot(c *fiber.Ctx) error {
+	tenantID, err := uuid.Parse(c.Params("tenantId"))
 	if err != nil || tenantID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_TENANT_ID", "invalid tenantId")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_TENANT_ID", "invalid tenantId")
 	}
-	snap, err := h.reader.GetTenantSnapshot(r.Context(), tenantID)
+	snap, err := h.reader.GetTenantSnapshot(c.UserContext(), tenantID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, snap)
+	return writeJSON(c, fiber.StatusOK, snap)
 }
 
-func (h *InternalHandler) ResolveTenant(w http.ResponseWriter, r *http.Request) {
-	host := r.URL.Query().Get("host")
-	slug := r.URL.Query().Get("slug")
-	tid, err := h.reader.ResolveTenantByHostOrSlug(r.Context(), host, slug)
+func (h *InternalHandler) ResolveTenant(c *fiber.Ctx) error {
+	host := c.Query("host")
+	slug := c.Query("slug")
+	tid, err := h.reader.ResolveTenantByHostOrSlug(c.UserContext(), host, slug)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"tenant_id": tid.String()})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"tenant_id": tid.String()})
 }

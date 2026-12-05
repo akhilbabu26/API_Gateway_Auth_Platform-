@@ -1,8 +1,17 @@
-const API_BASE_URL = "/auth";
+const API_BASE_URL = "/api/v1/auth";
+const TENANT_STORAGE_KEY = "tenant_id";
 
-const DEFAULT_TENANT_ID =
-  import.meta.env.VITE_DEFAULT_TENANT_ID ||
-  "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+export function getActiveTenantId() {
+  return localStorage.getItem(TENANT_STORAGE_KEY) || "";
+}
+
+export function setActiveTenantId(tenantId) {
+  if (tenantId) {
+    localStorage.setItem(TENANT_STORAGE_KEY, tenantId.trim());
+  } else {
+    localStorage.removeItem(TENANT_STORAGE_KEY);
+  }
+}
 
 async function authRequest(endpoint, data, requiresTenant = true) {
   const headers = {
@@ -10,7 +19,13 @@ async function authRequest(endpoint, data, requiresTenant = true) {
   };
 
   if (requiresTenant) {
-    headers["X-Tenant-ID"] = DEFAULT_TENANT_ID;
+    const tenantId = getActiveTenantId();
+    if (!tenantId) {
+      throw new Error(
+        "Missing Tenant ID. Please register a project/tenant first or enter your Tenant ID."
+      );
+    }
+    headers["X-Tenant-ID"] = tenantId;
   }
 
   const response = await fetch(`${API_BASE_URL}/${endpoint}`, {
@@ -23,10 +38,14 @@ async function authRequest(endpoint, data, requiresTenant = true) {
     return null;
   }
 
-  const result = await response.json();
+  const result = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(result.error || "Something went wrong");
+    const err = new Error(
+      result.message || result.error || "Something went wrong"
+    );
+    err.status = response.status;
+    throw err;
   }
 
   return result;
@@ -63,3 +82,42 @@ export const refreshToken = (data) =>
 // 8. Logout
 export const logout = (data) =>
   authRequest("logout", data, false);
+
+// 9. Register Tenant (creates tenant + owner user; saves active tenant_id)
+export async function registerTenant(data) {
+  const response = await fetch("/tenants/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(
+      result.message || result.error || "Tenant registration failed"
+    );
+    err.status = response.status;
+    throw err;
+  }
+  const tid = result?.tenant?.tenant_id || result?.tenant_id;
+  if (tid) {
+    setActiveTenantId(tid);
+  }
+  return result;
+}
+
+// 10. Get Current Tenant
+export async function getCurrentTenant(accessToken) {
+  const response = await fetch("/tenants/me", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(
+      result.message || result.error || "Failed to load tenant"
+    );
+    err.status = response.status;
+    throw err;
+  }
+  return result;
+}

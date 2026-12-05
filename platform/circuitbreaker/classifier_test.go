@@ -32,11 +32,11 @@ func TestDefaultClassifierHTTPStatus(t *testing.T) {
 		{http.StatusUnauthorized, DecisionSuccess},
 		{http.StatusForbidden, DecisionSuccess},
 		{http.StatusNotFound, DecisionSuccess},
-		{http.StatusTooManyRequests, DecisionSuccess}, // 429
+		{http.StatusTooManyRequests, DecisionSuccess},     // 429
 		{http.StatusInternalServerError, DecisionFailure}, // 500
 		{http.StatusBadGateway, DecisionFailure},          // 502
-		{http.StatusServiceUnavailable, DecisionFailure}, // 503
-		{http.StatusGatewayTimeout, DecisionFailure},     // 504
+		{http.StatusServiceUnavailable, DecisionFailure},  // 503
+		{http.StatusGatewayTimeout, DecisionFailure},      // 504
 	}
 
 	for _, tt := range tests {

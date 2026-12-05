@@ -42,19 +42,17 @@ func TestMetricsEndpoint_RecordsEvaluationWithoutTenantLabel(t *testing.T) {
 	evalReq := httptest.NewRequest(http.MethodPost, "/v1/risk/evaluate", bytes.NewReader(evalBody))
 	evalReq.Header.Set("X-Tenant-ID", tenantID.String())
 	evalReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	evalRec := httptest.NewRecorder()
-	r.ServeHTTP(evalRec, evalReq)
-	if evalRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on evaluate, got %d", evalRec.Code)
+	evalCode, _, _ := mustTestRequest(t, r, evalReq)
+	if evalCode != http.StatusOK {
+		t.Fatalf("expected 200 on evaluate, got %d", evalCode)
 	}
 
 	mReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	mRec := httptest.NewRecorder()
-	r.ServeHTTP(mRec, mReq)
-	if mRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /metrics, got %d", mRec.Code)
+	mCode, _, mBody := mustTestRequest(t, r, mReq)
+	if mCode != http.StatusOK {
+		t.Fatalf("expected 200 on /metrics, got %d", mCode)
 	}
-	body := mRec.Body.String()
+	body := string(mBody)
 	if !strings.Contains(body, "risk_http_requests_total") || !strings.Contains(body, "risk_decisions_total") {
 		t.Fatalf("expected Prometheus metrics in /metrics output, got:\n%s", body)
 	}

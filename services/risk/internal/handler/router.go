@@ -5,11 +5,12 @@ import (
 
 	riskmw "risk/internal/middleware"
 
-	"github.com/go-chi/chi/v5"
-	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/gofiber/fiber/v2/middleware/requestid"
 )
 
-// RouterConfig holds handlers and middleware dependencies for the HTTP router.
+// RouterConfig holds handlers and middleware dependencies for the Fiber router.
 type RouterConfig struct {
 	Health             *HealthHandler
 	Device             *DeviceHandler
@@ -23,49 +24,54 @@ type RouterConfig struct {
 	EvalTimeout        time.Duration
 }
 
-// NewRouter constructs the Chi HTTP router for the Device Risk Engine.
-func NewRouter(cfg RouterConfig) chi.Router {
-	r := chi.NewRouter()
-	r.Use(chimw.RequestID)
-	r.Use(chimw.RealIP)
-	r.Use(chimw.Recoverer)
+// NewRouter constructs the Fiber application for the Device Risk Engine.
+func NewRouter(cfg RouterConfig) *fiber.App {
+	app := fiber.New(fiber.Config{
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
+		BodyLimit:    1 << 20, // 1 MiB ceiling; per-endpoint strict decoders enforce smaller limits
+	})
+
+	app.Use(requestid.New())
+	app.Use(recover.New())
 	if cfg.Metrics != nil {
-		r.Use(cfg.Metrics.HTTPMiddleware)
-		r.Handle("/metrics", cfg.Metrics.Handler())
+		app.Use(cfg.Metrics.HTTPMiddleware)
+		app.Get("/metrics", cfg.Metrics.FiberHandler())
 	}
 
-	r.Get("/healthz", cfg.Health.Liveness)
-	r.Get("/readyz", cfg.Health.Readiness)
+	app.Get("/healthz", cfg.Health.Liveness)
+	app.Get("/readyz", cfg.Health.Readiness)
 
 	if cfg.ServiceAuth != nil {
-		r.Route("/v1", func(r chi.Router) {
-			r.Use(riskmw.RequestTimeout(cfg.EvalTimeout))
-			r.Use(riskmw.ConcurrencyLimit(cfg.MaxConcurrentEvals))
-			r.Use(cfg.ServiceAuth.Middleware)
+		v1 := app.Group("/v1",
+			riskmw.RequestTimeout(cfg.EvalTimeout),
+			riskmw.ConcurrencyLimit(cfg.MaxConcurrentEvals),
+			cfg.ServiceAuth.Middleware,
+		)
 
-			if cfg.Device != nil {
-				r.Post("/devices/register", cfg.Device.Register)
-				r.Get("/devices/{deviceId}", cfg.Device.GetByID)
-			}
-			if cfg.Telemetry != nil {
-				r.Post("/telemetry", cfg.Telemetry.Ingest)
-			}
-			if cfg.Rule != nil {
-				r.Post("/rules", cfg.Rule.Create)
-				r.Get("/rules", cfg.Rule.List)
-				r.Put("/rules/{code}", cfg.Rule.PublishNewVersion)
-				r.Patch("/rules/{code}/status", cfg.Rule.SetStatus)
-			}
-			if cfg.Policy != nil {
-				r.Put("/policies", cfg.Policy.Publish)
-				r.Get("/policies", cfg.Policy.List)
-			}
-			if cfg.Risk != nil {
-				r.Post("/risk/evaluate", cfg.Risk.Evaluate)
-				r.Get("/devices/{deviceId}/assessments", cfg.Risk.History)
-			}
-		})
+		if cfg.Device != nil {
+			v1.Post("/devices/register", cfg.Device.Register)
+			v1.Get("/devices/:deviceId", cfg.Device.GetByID)
+		}
+		if cfg.Telemetry != nil {
+			v1.Post("/telemetry", cfg.Telemetry.Ingest)
+		}
+		if cfg.Rule != nil {
+			v1.Post("/rules", cfg.Rule.Create)
+			v1.Get("/rules", cfg.Rule.List)
+			v1.Put("/rules/:code", cfg.Rule.PublishNewVersion)
+			v1.Patch("/rules/:code/status", cfg.Rule.SetStatus)
+		}
+		if cfg.Policy != nil {
+			v1.Put("/policies", cfg.Policy.Publish)
+			v1.Get("/policies", cfg.Policy.List)
+		}
+		if cfg.Risk != nil {
+			v1.Post("/risk/evaluate", cfg.Risk.Evaluate)
+			v1.Get("/devices/:deviceId/assessments", cfg.Risk.History)
+		}
 	}
 
-	return r
+	return app
 }

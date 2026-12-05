@@ -1,82 +1,68 @@
 package middleware
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 
 	"platform/jwt"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
-type contextKey string
-
 const (
-	tenantIDKey contextKey = "control_tenant_id"
-	userIDKey   contextKey = "control_user_id"
+	tenantIDLocalKey = "control_tenant_id"
+	userIDLocalKey   = "control_user_id"
 )
 
 // AdminAuth validates Bearer JWTs and enforces tenant-admin role membership.
 // Tenant identity is taken strictly from verified JWT claims, never from headers or bodies.
-func AdminAuth(tm *jwt.TokenManager, expectedIssuer string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			parts := strings.Fields(strings.TrimSpace(r.Header.Get("Authorization")))
-			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				writeJSONError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed bearer token")
-				return
-			}
+func AdminAuth(tm *jwt.TokenManager, expectedIssuer string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		parts := strings.Fields(strings.TrimSpace(c.Get("Authorization")))
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed bearer token")
+		}
 
-			claims, err := tm.ValidateAccessToken(parts[1])
-			if err != nil {
-				if errors.Is(err, jwt.ErrExpiredToken) {
-					writeJSONError(w, http.StatusUnauthorized, "TOKEN_EXPIRED", "access token has expired")
-					return
-				}
-				writeJSONError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid access token")
-				return
+		claims, err := tm.ValidateAccessToken(parts[1])
+		if err != nil {
+			if errors.Is(err, jwt.ErrExpiredToken) {
+				return writeJSONError(c, fiber.StatusUnauthorized, "TOKEN_EXPIRED", "access token has expired")
 			}
+			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid access token")
+		}
 
-			if expectedIssuer != "" && claims.Issuer != expectedIssuer {
-				writeJSONError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid token issuer")
-				return
-			}
-			if claims.TenantID == uuid.Nil || claims.UserID == uuid.Nil {
-				writeJSONError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing tenant or user identity in token")
-				return
-			}
-			if !slices.Contains(claims.Roles, "admin") {
-				writeJSONError(w, http.StatusForbidden, "FORBIDDEN", "tenant administrator role required")
-				return
-			}
+		if expectedIssuer != "" && claims.Issuer != expectedIssuer {
+			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid token issuer")
+		}
+		if claims.TenantID == uuid.Nil || claims.UserID == uuid.Nil {
+			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing tenant or user identity in token")
+		}
+		if !slices.Contains(claims.Roles, "admin") {
+			return writeJSONError(c, fiber.StatusForbidden, "FORBIDDEN", "tenant administrator role required")
+		}
 
-			ctx := context.WithValue(r.Context(), tenantIDKey, claims.TenantID)
-			ctx = context.WithValue(ctx, userIDKey, claims.UserID)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+		c.Locals(tenantIDLocalKey, claims.TenantID)
+		c.Locals(userIDLocalKey, claims.UserID)
+		return c.Next()
 	}
 }
 
-// TenantIDFromContext returns the verified tenant UUID from JWT claims.
-func TenantIDFromContext(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(tenantIDKey).(uuid.UUID)
+// TenantIDFromContext returns the verified tenant UUID from Fiber locals.
+func TenantIDFromContext(c *fiber.Ctx) (uuid.UUID, bool) {
+	id, ok := c.Locals(tenantIDLocalKey).(uuid.UUID)
 	return id, ok && id != uuid.Nil
 }
 
-// UserIDFromContext returns the verified admin user UUID from JWT claims.
-func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(userIDKey).(uuid.UUID)
+// UserIDFromContext returns the verified admin user UUID from Fiber locals.
+func UserIDFromContext(c *fiber.Ctx) (uuid.UUID, bool) {
+	id, ok := c.Locals(userIDLocalKey).(uuid.UUID)
 	return id, ok && id != uuid.Nil
 }
 
-func writeJSONError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{
+func writeJSONError(c *fiber.Ctx, status int, code, message string) error {
+	return c.Status(status).JSON(fiber.Map{
 		"error":   code,
 		"message": message,
 	})

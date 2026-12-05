@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -10,7 +8,7 @@ import (
 	"risk/internal/middleware"
 	"risk/internal/service"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -38,26 +36,22 @@ type evaluateRiskRequest struct {
 }
 
 // Evaluate handles POST /v1/risk/evaluate.
-func (h *RiskHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *RiskHandler) Evaluate(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
 	var req evaluateRiskRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized evaluation payload")
-		return
+	if err := decodeStrictJSON(c, 64*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized evaluation payload")
 	}
 
 	start := time.Now()
-	clientIP := extractTrustedClientIP(r)
-	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	clientIP := extractTrustedClientIP(c)
+	idemKey := strings.TrimSpace(c.Get("Idempotency-Key"))
 
-	resp, replayed, err := h.svc.Evaluate(r.Context(), tenantID, service.EvaluateRiskInput{
+	resp, replayed, err := h.svc.Evaluate(c.UserContext(), tenantID, service.EvaluateRiskInput{
 		DeviceID:       req.DeviceID,
 		UserID:         req.UserID,
 		HTTPMethod:     req.HTTPMethod,
@@ -77,43 +71,39 @@ func (h *RiskHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
 	h.metrics.RecordEvaluation(resp, time.Since(start))
 
 	if replayed {
-		w.Header().Set("X-Idempotent-Replay", "true")
+		c.Set("X-Idempotent-Replay", "true")
 	}
 	if resp.DegradedMode {
-		w.Header().Set("X-Risk-Degraded", "true")
+		c.Set("X-Risk-Degraded", "true")
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return writeJSON(c, fiber.StatusOK, resp)
 }
 
-// History handles GET /v1/devices/{deviceId}/assessments.
-func (h *RiskHandler) History(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+// History handles GET /v1/devices/:deviceId/assessments.
+func (h *RiskHandler) History(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	deviceID, err := uuid.Parse(chi.URLParam(r, "deviceId"))
+	deviceID, err := uuid.Parse(c.Params("deviceId"))
 	if err != nil || deviceID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_DEVICE_ID", "deviceId must be a valid UUID")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_DEVICE_ID", "deviceId must be a valid UUID")
 	}
 
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	offset, _ := strconv.Atoi(c.Query("offset"))
 
-	items, err := h.svc.ListDeviceHistory(r.Context(), tenantID, deviceID, limit, offset)
+	items, err := h.svc.ListDeviceHistory(c.UserContext(), tenantID, deviceID, limit, offset)
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"assessments": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"assessments": items})
 }

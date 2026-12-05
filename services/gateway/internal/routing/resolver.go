@@ -3,12 +3,12 @@ package routing
 import (
 	"context"
 	"errors"
-	"net/http"
 	"platform/jwt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -52,28 +52,33 @@ func NewTenantResolver(directory TenantDirectory, tokenManager *jwt.TokenManager
 	}
 }
 
-// ResolveRequest identifies the tenant for an incoming request and returns the effective path for route matching.
-func (tr *TenantResolver) ResolveRequest(r *http.Request) (uuid.UUID, string, error) {
-	reqPath := normalizePath(r.URL.Path)
-	host := normalizeHost(r.Host)
+// ResolveFiber identifies the tenant for an incoming Fiber request and returns the effective path for route matching.
+func (tr *TenantResolver) ResolveFiber(c *fiber.Ctx) (uuid.UUID, string, error) {
+	return tr.Resolve(c.UserContext(), c.Hostname(), c.Path(), c.Get("Authorization"))
+}
+
+// Resolve identifies the tenant from host, path, or Authorization header without trusting X-Tenant-ID.
+func (tr *TenantResolver) Resolve(ctx context.Context, rawHost, rawPath, authHeader string) (uuid.UUID, string, error) {
+	reqPath := normalizePath(rawPath)
+	host := normalizeHost(rawHost)
 
 	// 1. Check verified custom domain / Host header via directory.
 	if host != "" && tr.directory != nil {
-		if tid, ok := tr.lookupCached(r.Context(), "host:"+host, host, ""); ok {
+		if tid, ok := tr.lookupCached(ctx, "host:"+host, host, ""); ok {
 			return tid, reqPath, nil
 		}
 	}
 
 	// 2. Check path-based tenant slug: /t/{slug} or /t/{slug}/...
 	if slug, strippedPath, hasSlug := extractTenantSlug(reqPath); hasSlug && tr.directory != nil {
-		if tid, ok := tr.lookupCached(r.Context(), "slug:"+slug, "", slug); ok {
+		if tid, ok := tr.lookupCached(ctx, "slug:"+slug, "", slug); ok {
 			return tid, strippedPath, nil
 		}
 	}
 
 	// 3. Fall back to verified JWT claims if an Authorization Bearer token is present.
 	if tr.tokenManager != nil {
-		if tid, ok := tr.resolveFromJWT(r); ok {
+		if tid, ok := tr.resolveFromJWT(authHeader); ok {
 			return tid, reqPath, nil
 		}
 	}
@@ -104,8 +109,8 @@ func (tr *TenantResolver) lookupCached(ctx context.Context, cacheKey, host, slug
 	return tid, found
 }
 
-func (tr *TenantResolver) resolveFromJWT(r *http.Request) (uuid.UUID, bool) {
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+func (tr *TenantResolver) resolveFromJWT(rawAuthHeader string) (uuid.UUID, bool) {
+	authHeader := strings.TrimSpace(rawAuthHeader)
 	if authHeader == "" {
 		return uuid.Nil, false
 	}

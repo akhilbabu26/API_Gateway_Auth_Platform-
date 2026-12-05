@@ -1,17 +1,18 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
+	"io"
 	"strconv"
 
-	platformerrs "platform/errors"
 	"control/internal/middleware"
 	"control/internal/model"
 	"control/internal/service"
+	platformerrs "platform/errors"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -25,11 +26,10 @@ func NewControlHandler(svc *service.ControlService) *ControlHandler {
 	return &ControlHandler{svc: svc}
 }
 
-func (h *ControlHandler) CreateUpstream(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) CreateUpstream(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
 	var req struct {
 		Name               string `json:"name"`
@@ -42,49 +42,44 @@ func (h *ControlHandler) CreateUpstream(w http.ResponseWriter, r *http.Request) 
 		HealthCheckPath    string `json:"health_check_path"`
 		IsActive           *bool  `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	res, err := h.svc.CreateUpstream(r.Context(), tenantID, actorID, model.Upstream{
+	res, err := h.svc.CreateUpstream(c.UserContext(), tenantID, actorID, model.Upstream{
 		Name: req.Name, LBStrategy: req.LBStrategy, TimeoutMS: req.TimeoutMS, MaxRetries: req.MaxRetries,
 		CBFailureThreshold: req.CBFailureThreshold, CBCooldownMS: req.CBCooldownMS,
 		CBHalfOpenMaxCalls: req.CBHalfOpenMaxCalls, HealthCheckPath: req.HealthCheckPath, IsActive: active,
 	})
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusCreated, res)
+	return writeJSON(c, fiber.StatusCreated, res)
 }
 
-func (h *ControlHandler) ListUpstreams(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListUpstreams(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	items, err := h.svc.ListUpstreams(r.Context(), tenantID)
+	items, err := h.svc.ListUpstreams(c.UserContext(), tenantID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"upstreams": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"upstreams": items})
 }
 
-func (h *ControlHandler) UpdateUpstream(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) UpdateUpstream(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
 	if err != nil || upstreamID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream id")
 	}
 	var req struct {
 		Name               string `json:"name"`
@@ -97,144 +92,127 @@ func (h *ControlHandler) UpdateUpstream(w http.ResponseWriter, r *http.Request) 
 		HealthCheckPath    string `json:"health_check_path"`
 		IsActive           *bool  `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	res, err := h.svc.UpdateUpstream(r.Context(), tenantID, actorID, upstreamID, model.Upstream{
+	res, err := h.svc.UpdateUpstream(c.UserContext(), tenantID, actorID, upstreamID, model.Upstream{
 		Name: req.Name, LBStrategy: req.LBStrategy, TimeoutMS: req.TimeoutMS, MaxRetries: req.MaxRetries,
 		CBFailureThreshold: req.CBFailureThreshold, CBCooldownMS: req.CBCooldownMS,
 		CBHalfOpenMaxCalls: req.CBHalfOpenMaxCalls, HealthCheckPath: req.HealthCheckPath, IsActive: active,
 	})
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) DeleteUpstream(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) DeleteUpstream(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
 	if err != nil || upstreamID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream id")
 	}
-	if err := h.svc.DeleteUpstream(r.Context(), tenantID, actorID, upstreamID); err != nil {
-		mapErr(w, err)
-		return
+	if err := h.svc.DeleteUpstream(c.UserContext(), tenantID, actorID, upstreamID); err != nil {
+		return mapErr(c, err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (h *ControlHandler) AddTarget(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) AddTarget(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
 	if err != nil || upstreamID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream id")
 	}
 	var req struct {
 		TargetURL string `json:"target_url"`
 		Weight    int    `json:"weight"`
 		IsActive  *bool  `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	res, err := h.svc.AddTarget(r.Context(), tenantID, actorID, upstreamID, req.TargetURL, req.Weight, active)
+	res, err := h.svc.AddTarget(c.UserContext(), tenantID, actorID, upstreamID, req.TargetURL, req.Weight, active)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusCreated, res)
+	return writeJSON(c, fiber.StatusCreated, res)
 }
 
-func (h *ControlHandler) ListTargets(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListTargets(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
 	if err != nil || upstreamID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream id")
 	}
-	items, err := h.svc.ListTargets(r.Context(), tenantID, upstreamID)
+	items, err := h.svc.ListTargets(c.UserContext(), tenantID, upstreamID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"targets": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"targets": items})
 }
 
-func (h *ControlHandler) UpdateTarget(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) UpdateTarget(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
-	targetID, err2 := uuid.Parse(chi.URLParam(r, "tid"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
+	targetID, err2 := uuid.Parse(c.Params("tid"))
 	if err != nil || err2 != nil || upstreamID == uuid.Nil || targetID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream or target id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream or target id")
 	}
 	var req struct {
 		Weight   int  `json:"weight"`
 		IsActive bool `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.UpdateTarget(r.Context(), tenantID, actorID, upstreamID, targetID, req.Weight, req.IsActive)
+	res, err := h.svc.UpdateTarget(c.UserContext(), tenantID, actorID, upstreamID, targetID, req.Weight, req.IsActive)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) DeleteTarget(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) DeleteTarget(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	upstreamID, err := uuid.Parse(chi.URLParam(r, "id"))
-	targetID, err2 := uuid.Parse(chi.URLParam(r, "tid"))
+	upstreamID, err := uuid.Parse(c.Params("id"))
+	targetID, err2 := uuid.Parse(c.Params("tid"))
 	if err != nil || err2 != nil || upstreamID == uuid.Nil || targetID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid upstream or target id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid upstream or target id")
 	}
-	if err := h.svc.DeleteTarget(r.Context(), tenantID, actorID, upstreamID, targetID); err != nil {
-		mapErr(w, err)
-		return
+	if err := h.svc.DeleteTarget(c.UserContext(), tenantID, actorID, upstreamID, targetID); err != nil {
+		return mapErr(c, err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (h *ControlHandler) CreateRoute(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) CreateRoute(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
 	var req struct {
 		UpstreamID        uuid.UUID       `json:"upstream_id"`
@@ -251,50 +229,45 @@ func (h *ControlHandler) CreateRoute(w http.ResponseWriter, r *http.Request) {
 		HeaderPolicy      json.RawMessage `json:"header_policy"`
 		IsActive          *bool           `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	res, err := h.svc.CreateRoute(r.Context(), tenantID, actorID, model.Route{
+	res, err := h.svc.CreateRoute(c.UserContext(), tenantID, actorID, model.Route{
 		UpstreamID: req.UpstreamID, Name: req.Name, Host: req.Host, HTTPMethod: req.HTTPMethod,
 		PathPattern: req.PathPattern, StripPrefix: req.StripPrefix, RewritePath: req.RewritePath,
 		AuthMode: req.AuthMode, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
 		TimeoutOverrideMS: req.TimeoutOverrideMS, HeaderPolicyJSON: req.HeaderPolicy, IsActive: active,
 	})
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusCreated, res)
+	return writeJSON(c, fiber.StatusCreated, res)
 }
 
-func (h *ControlHandler) ListRoutes(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListRoutes(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	items, err := h.svc.ListRoutes(r.Context(), tenantID)
+	items, err := h.svc.ListRoutes(c.UserContext(), tenantID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"routes": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"routes": items})
 }
 
-func (h *ControlHandler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) UpdateRoute(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
 	var req struct {
 		UpstreamID        uuid.UUID       `json:"upstream_id"`
@@ -311,105 +284,93 @@ func (h *ControlHandler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 		HeaderPolicy      json.RawMessage `json:"header_policy"`
 		IsActive          *bool           `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	res, err := h.svc.UpdateRoute(r.Context(), tenantID, actorID, routeID, model.Route{
+	res, err := h.svc.UpdateRoute(c.UserContext(), tenantID, actorID, routeID, model.Route{
 		UpstreamID: req.UpstreamID, Name: req.Name, Host: req.Host, HTTPMethod: req.HTTPMethod,
 		PathPattern: req.PathPattern, StripPrefix: req.StripPrefix, RewritePath: req.RewritePath,
 		AuthMode: req.AuthMode, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
 		TimeoutOverrideMS: req.TimeoutOverrideMS, HeaderPolicyJSON: req.HeaderPolicy, IsActive: active,
 	})
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) SetRouteRisk(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) SetRouteRisk(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
 	var req struct {
 		RiskEnabled  bool   `json:"risk_enabled"`
 		RiskFailMode string `json:"risk_fail_mode"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.SetRouteRisk(r.Context(), tenantID, actorID, routeID, req.RiskEnabled, req.RiskFailMode)
+	res, err := h.svc.SetRouteRisk(c.UserContext(), tenantID, actorID, routeID, req.RiskEnabled, req.RiskFailMode)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) SetRouteStatus(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) SetRouteStatus(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
 	var req struct {
 		IsActive bool `json:"is_active"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.SetRouteStatus(r.Context(), tenantID, actorID, routeID, req.IsActive)
+	res, err := h.svc.SetRouteStatus(c.UserContext(), tenantID, actorID, routeID, req.IsActive)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) DeleteRoute(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) DeleteRoute(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
-	if err := h.svc.DeleteRoute(r.Context(), tenantID, actorID, routeID); err != nil {
-		mapErr(w, err)
-		return
+	if err := h.svc.DeleteRoute(c.UserContext(), tenantID, actorID, routeID); err != nil {
+		return mapErr(c, err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (h *ControlHandler) UpsertRateLimit(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) UpsertRateLimit(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
 	var req struct {
 		Enabled           bool   `json:"enabled"`
@@ -418,221 +379,202 @@ func (h *ControlHandler) UpsertRateLimit(w http.ResponseWriter, r *http.Request)
 		KeyStrategy       string `json:"key_strategy"`
 		FailureMode       string `json:"failure_mode"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.UpsertRouteRateLimit(r.Context(), tenantID, actorID, routeID, model.RouteRateLimit{
+	res, err := h.svc.UpsertRouteRateLimit(c.UserContext(), tenantID, actorID, routeID, model.RouteRateLimit{
 		Enabled: req.Enabled, RequestsPerWindow: req.RequestsPerWindow, WindowSeconds: req.WindowSeconds,
 		KeyStrategy: req.KeyStrategy, FailureMode: req.FailureMode,
 	})
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) ListRouteVersions(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListRouteVersions(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
+	routeID, err := uuid.Parse(c.Params("id"))
 	if err != nil || routeID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid route id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid route id")
 	}
-	items, err := h.svc.ListRouteVersions(r.Context(), tenantID, routeID)
+	items, err := h.svc.ListRouteVersions(c.UserContext(), tenantID, routeID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"versions": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"versions": items})
 }
 
-func (h *ControlHandler) RollbackRoute(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) RollbackRoute(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	routeID, err := uuid.Parse(chi.URLParam(r, "id"))
-	ver, verr := strconv.Atoi(chi.URLParam(r, "version"))
+	routeID, err := uuid.Parse(c.Params("id"))
+	ver, verr := strconv.Atoi(c.Params("version"))
 	if err != nil || verr != nil || routeID == uuid.Nil || ver < 1 {
-		writeError(w, http.StatusBadRequest, "INVALID_PARAMS", "invalid route id or version")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_PARAMS", "invalid route id or version")
 	}
-	res, err := h.svc.RollbackRoute(r.Context(), tenantID, actorID, routeID, ver)
+	res, err := h.svc.RollbackRoute(c.UserContext(), tenantID, actorID, routeID, ver)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) CreateDomain(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) CreateDomain(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
 	var req struct {
 		Hostname string `json:"hostname"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.CreateDomain(r.Context(), tenantID, actorID, req.Hostname)
+	res, err := h.svc.CreateDomain(c.UserContext(), tenantID, actorID, req.Hostname)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusCreated, res)
+	return writeJSON(c, fiber.StatusCreated, res)
 }
 
-func (h *ControlHandler) VerifyDomain(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) VerifyDomain(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	domainID, err := uuid.Parse(chi.URLParam(r, "id"))
+	domainID, err := uuid.Parse(c.Params("id"))
 	if err != nil || domainID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid domain id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid domain id")
 	}
-	res, err := h.svc.VerifyDomain(r.Context(), tenantID, actorID, domainID)
+	res, err := h.svc.VerifyDomain(c.UserContext(), tenantID, actorID, domainID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-func (h *ControlHandler) ListDomains(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListDomains(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	items, err := h.svc.ListDomains(r.Context(), tenantID)
+	items, err := h.svc.ListDomains(c.UserContext(), tenantID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"domains": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"domains": items})
 }
 
-func (h *ControlHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) CreateAPIKey(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
 	var req struct {
 		Name string `json:"name"`
 	}
-	if !decodeStrict(w, r, &req) {
-		return
+	if err := decodeStrict(c, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
 	}
-	res, err := h.svc.CreateAPIKey(r.Context(), tenantID, actorID, req.Name)
+	res, err := h.svc.CreateAPIKey(c.UserContext(), tenantID, actorID, req.Name)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusCreated, res)
+	return writeJSON(c, fiber.StatusCreated, res)
 }
 
-func (h *ControlHandler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListAPIKeys(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	items, err := h.svc.ListAPIKeys(r.Context(), tenantID)
+	items, err := h.svc.ListAPIKeys(c.UserContext(), tenantID)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"api_keys": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"api_keys": items})
 }
 
-func (h *ControlHandler) RevokeAPIKey(w http.ResponseWriter, r *http.Request) {
-	tenantID, actorID, ok := authIDs(r)
+func (h *ControlHandler) RevokeAPIKey(c *fiber.Ctx) error {
+	tenantID, actorID, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	keyID, err := uuid.Parse(chi.URLParam(r, "id"))
+	keyID, err := uuid.Parse(c.Params("id"))
 	if err != nil || keyID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid api key id")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_ID", "invalid api key id")
 	}
-	if err := h.svc.RevokeAPIKey(r.Context(), tenantID, actorID, keyID); err != nil {
-		mapErr(w, err)
-		return
+	if err := h.svc.RevokeAPIKey(c.UserContext(), tenantID, actorID, keyID); err != nil {
+		return mapErr(c, err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (h *ControlHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := authIDs(r)
+func (h *ControlHandler) ListAuditLogs(c *fiber.Ctx) error {
+	tenantID, _, ok := authIDs(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated context")
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	items, err := h.svc.ListAuditLogs(r.Context(), tenantID, limit, offset)
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	offset, _ := strconv.Atoi(c.Query("offset"))
+	items, err := h.svc.ListAuditLogs(c.UserContext(), tenantID, limit, offset)
 	if err != nil {
-		mapErr(w, err)
-		return
+		return mapErr(c, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"audit_logs": items})
+	return writeJSON(c, fiber.StatusOK, fiber.Map{"audit_logs": items})
 }
 
-func authIDs(r *http.Request) (uuid.UUID, uuid.UUID, bool) {
-	t, ok1 := middleware.TenantIDFromContext(r.Context())
-	u, ok2 := middleware.UserIDFromContext(r.Context())
+func authIDs(c *fiber.Ctx) (uuid.UUID, uuid.UUID, bool) {
+	t, ok1 := middleware.TenantIDFromContext(c)
+	u, ok2 := middleware.UserIDFromContext(c)
 	return t, u, ok1 && ok2
 }
 
-func decodeStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+func decodeStrict(c *fiber.Ctx, dst any) error {
+	body := c.Body()
+	if len(body) > 64*1024 {
+		return errors.New("payload too large")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid, unknown-field, or oversized request payload")
-		return false
+		return err
 	}
-	return true
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("unexpected trailing JSON content")
+	}
+	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+func writeJSON(c *fiber.Ctx, status int, payload any) error {
+	return c.Status(status).JSON(payload)
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"error": code, "message": message})
+func writeError(c *fiber.Ctx, status int, code, message string) error {
+	return writeJSON(c, status, fiber.Map{"error": code, "message": message})
 }
 
-func mapErr(w http.ResponseWriter, err error) {
+func mapErr(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, platformerrs.ErrBadRequest):
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return writeError(c, fiber.StatusBadRequest, "BAD_REQUEST", err.Error())
 	case errors.Is(err, platformerrs.ErrUnauthorized):
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", err.Error())
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", err.Error())
 	case errors.Is(err, platformerrs.ErrForbidden):
-		writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return writeError(c, fiber.StatusForbidden, "FORBIDDEN", err.Error())
 	case errors.Is(err, platformerrs.ErrNotFound):
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "resource not found")
+		return writeError(c, fiber.StatusNotFound, "NOT_FOUND", "resource not found")
 	case errors.Is(err, platformerrs.ErrConflict):
-		writeError(w, http.StatusConflict, "CONFLICT", err.Error())
+		return writeError(c, fiber.StatusConflict, "CONFLICT", err.Error())
 	case errors.Is(err, service.ErrValidation):
-		writeError(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", err.Error())
+		return writeError(c, fiber.StatusUnprocessableEntity, "VALIDATION_ERROR", err.Error())
 	default:
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected internal error occurred")
+		return writeError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected internal error occurred")
 	}
 }

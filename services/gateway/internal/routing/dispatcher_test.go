@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -56,22 +57,18 @@ func TestTenantResolver_NeverTrustsXTenantID(t *testing.T) {
 	resolver := NewTenantResolver(dir, tm, "apigateway-auth-service", time.Minute)
 
 	// Spoofed X-Tenant-ID alone must NOT resolve a tenant.
-	req := httptest.NewRequest(http.MethodGet, "http://unknown.local/orders", nil)
-	req.Header.Set("X-Tenant-ID", tenantA.String())
-	if _, _, err := resolver.ResolveRequest(req); !errors.Is(err, ErrTenantNotResolved) {
-		t.Fatalf("expected ErrTenantNotResolved for spoofed X-Tenant-ID, got %v", err)
+	if _, _, err := resolver.Resolve(context.Background(), "unknown.local", "/orders", ""); !errors.Is(err, ErrTenantNotResolved) {
+		t.Fatalf("expected ErrTenantNotResolved for spoofed host, got %v", err)
 	}
 
 	// Host resolution succeeds.
-	reqHost := httptest.NewRequest(http.MethodGet, "http://acme.example.com:8080/orders", nil)
-	tid, effPath, err := resolver.ResolveRequest(reqHost)
+	tid, effPath, err := resolver.Resolve(context.Background(), "acme.example.com:8080", "/orders", "")
 	if err != nil || tid != tenantA || effPath != "/orders" {
 		t.Fatalf("host resolve failed: tid=%s path=%s err=%v", tid, effPath, err)
 	}
 
 	// Slug resolution succeeds and strips /t/{slug}.
-	reqSlug := httptest.NewRequest(http.MethodGet, "http://gateway.local/t/beta/orders/123", nil)
-	tid, effPath, err = resolver.ResolveRequest(reqSlug)
+	tid, effPath, err = resolver.Resolve(context.Background(), "gateway.local", "/t/beta/orders/123", "")
 	if err != nil || tid != tenantB || effPath != "/orders/123" {
 		t.Fatalf("slug resolve failed: tid=%s path=%s err=%v", tid, effPath, err)
 	}
@@ -81,9 +78,7 @@ func TestTenantResolver_NeverTrustsXTenantID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateAccessToken: %v", err)
 	}
-	reqJWT := httptest.NewRequest(http.MethodGet, "http://gateway.local/orders", nil)
-	reqJWT.Header.Set("Authorization", "Bearer "+tok)
-	tid, effPath, err = resolver.ResolveRequest(reqJWT)
+	tid, effPath, err = resolver.Resolve(context.Background(), "gateway.local", "/orders", "Bearer "+tok)
 	if err != nil || tid != tenantA || effPath != "/orders" {
 		t.Fatalf("JWT resolve failed: tid=%s path=%s err=%v", tid, effPath, err)
 	}
@@ -119,67 +114,67 @@ func TestDynamicDispatcher_AuthModesAndCrossTenantIsolation(t *testing.T) {
 	resolver := NewTenantResolver(dir, tm, "apigateway-auth-service", time.Minute)
 
 	var lastCtx *RouteContext
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rc, ok := RouteFromContext(r.Context())
+	next := func(c *fiber.Ctx) error {
+		rc, ok := RouteFromContext(c.UserContext())
 		if !ok {
 			t.Fatalf("expected RouteContext in request context")
 		}
 		lastCtx = rc
-		w.WriteHeader(http.StatusOK)
-	})
+		return c.SendStatus(fiber.StatusOK)
+	}
 
-	dispatcher := NewDynamicDispatcher(resolver, snaps, tm, "apigateway-auth-service", next)
+	dispatcher := NewDynamicDispatcher(resolver, snaps, tm, "apigateway-auth-service", nil)
+	app := fiber.New()
+	app.Use(dispatcher.Handle, next)
+
+	doReq := func(req *http.Request) int {
+		t.Helper()
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test failed: %v", err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
 
 	// 1. AuthMode "none" succeeds without credentials.
-	rec := httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/public", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for public route, got %d", rec.Code)
+	if code := doReq(httptest.NewRequest(http.MethodGet, "http://acme.example.com/public", nil)); code != http.StatusOK {
+		t.Fatalf("expected 200 for public route, got %d", code)
 	}
 
 	// 2. AuthMode "jwt" rejects missing token with 401.
-	rec = httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://acme.example.com/jwt-only", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for missing JWT, got %d", rec.Code)
+	if code := doReq(httptest.NewRequest(http.MethodGet, "http://acme.example.com/jwt-only", nil)); code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for missing JWT, got %d", code)
 	}
 
 	// 3. AuthMode "jwt" rejects Tenant B's valid JWT on Tenant A's host with 403 Forbidden.
 	tokB, _ := tm.GenerateAccessToken(uuid.New(), tenantB, "member", nil)
 	reqCross := httptest.NewRequest(http.MethodGet, "http://acme.example.com/jwt-only", nil)
 	reqCross.Header.Set("Authorization", "Bearer "+tokB)
-	rec = httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, reqCross)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for cross-tenant JWT, got %d", rec.Code)
+	if code := doReq(reqCross); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-tenant JWT, got %d", code)
 	}
 
 	// 4. AuthMode "jwt" accepts Tenant A's valid JWT.
 	tokA, _ := tm.GenerateAccessToken(uuid.New(), tenantA, "member", nil)
 	reqJWT := httptest.NewRequest(http.MethodGet, "http://acme.example.com/jwt-only", nil)
 	reqJWT.Header.Set("Authorization", "Bearer "+tokA)
-	rec = httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, reqJWT)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for valid tenant JWT, got %d", rec.Code)
+	if code := doReq(reqJWT); code != http.StatusOK {
+		t.Fatalf("expected 200 for valid tenant JWT, got %d", code)
 	}
 
 	// 5. AuthMode "api_key" accepts valid X-API-Key.
 	reqKey := httptest.NewRequest(http.MethodGet, "http://acme.example.com/key-only", nil)
 	reqKey.Header.Set("X-API-Key", rawAPIKey)
-	rec = httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, reqKey)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for valid API key, got %d", rec.Code)
+	if code := doReq(reqKey); code != http.StatusOK {
+		t.Fatalf("expected 200 for valid API key, got %d", code)
 	}
 
 	// 6. AuthMode "jwt_or_api_key" via /t/acme/either/77 with Authorization: ApiKey ...
 	reqEither := httptest.NewRequest(http.MethodGet, "http://gateway.local/t/acme/either/77", nil)
 	reqEither.Header.Set("Authorization", "ApiKey "+rawAPIKey)
-	rec = httptest.NewRecorder()
-	dispatcher.ServeHTTP(rec, reqEither)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for jwt_or_api_key with ApiKey, got %d", rec.Code)
+	if code := doReq(reqEither); code != http.StatusOK {
+		t.Fatalf("expected 200 for jwt_or_api_key with ApiKey, got %d", code)
 	}
 	if lastCtx == nil || lastCtx.Match.PathParams["id"] != "77" {
 		t.Fatalf("expected path param id=77 in RouteContext, got %+v", lastCtx)

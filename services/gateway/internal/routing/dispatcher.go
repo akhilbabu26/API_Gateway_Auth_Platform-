@@ -2,11 +2,10 @@ package routing
 
 import (
 	"context"
-	"encoding/json"
 	"gateway/internal/auth"
-	"net/http"
 	"platform/jwt"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -39,13 +38,13 @@ type SnapshotProvider interface {
 }
 
 // DynamicDispatcher performs tenant resolution, snapshot loading, deterministic route matching,
-// and per-route authentication (JWT / API key) before handing off to the downstream handler.
+// and per-route authentication (JWT / API key) before handing off to the downstream Fiber handler.
 type DynamicDispatcher struct {
 	resolver       *TenantResolver
 	snapshots      SnapshotProvider
 	tokenManager   *jwt.TokenManager
 	expectedIssuer string
-	next           http.Handler
+	next           fiber.Handler
 }
 
 func NewDynamicDispatcher(
@@ -53,7 +52,7 @@ func NewDynamicDispatcher(
 	snapshots SnapshotProvider,
 	tokenManager *jwt.TokenManager,
 	expectedIssuer string,
-	next http.Handler,
+	next fiber.Handler,
 ) *DynamicDispatcher {
 	return &DynamicDispatcher{
 		resolver:       resolver,
@@ -64,28 +63,24 @@ func NewDynamicDispatcher(
 	}
 }
 
-func (d *DynamicDispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (d *DynamicDispatcher) Handle(c *fiber.Ctx) error {
 	if d.resolver == nil || d.snapshots == nil {
-		writeJSONError(w, http.StatusNotFound, "not_found", "route not found")
-		return
+		return writeJSONError(c, fiber.StatusNotFound, "not_found", "route not found")
 	}
 
-	tenantID, effectivePath, err := d.resolver.ResolveRequest(r)
+	tenantID, effectivePath, err := d.resolver.ResolveFiber(c)
 	if err != nil || tenantID == uuid.Nil {
-		writeJSONError(w, http.StatusNotFound, "not_found", "tenant or route not found")
-		return
+		return writeJSONError(c, fiber.StatusNotFound, "not_found", "tenant or route not found")
 	}
 
-	snap, err := d.snapshots.GetSnapshot(r.Context(), tenantID)
+	snap, err := d.snapshots.GetSnapshot(c.UserContext(), tenantID)
 	if err != nil || snap == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "config_unavailable", "tenant routing configuration unavailable")
-		return
+		return writeJSONError(c, fiber.StatusServiceUnavailable, "config_unavailable", "tenant routing configuration unavailable")
 	}
 
-	matched, ok := MatchRoute(snap, r.Host, r.Method, effectivePath)
+	matched, ok := MatchRoute(snap, c.Hostname(), c.Method(), effectivePath)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "not_found", "no matching route found")
-		return
+		return writeJSONError(c, fiber.StatusNotFound, "not_found", "no matching route found")
 	}
 
 	apiKeys := make([]auth.APIKeyRecord, 0, len(snap.APIKeys))
@@ -100,16 +95,16 @@ func (d *DynamicDispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	authedReq, ok := auth.AuthenticateDynamicRoute(
-		w, r,
+	authed, authErr := auth.AuthenticateDynamicRoute(
+		c,
 		matched.Route.AuthMode,
 		tenantID,
 		d.tokenManager,
 		d.expectedIssuer,
 		apiKeys,
 	)
-	if !ok {
-		return
+	if !authed {
+		return authErr
 	}
 
 	rc := &RouteContext{
@@ -117,19 +112,16 @@ func (d *DynamicDispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Snapshot: snap,
 		Match:    matched,
 	}
-	authedReq = authedReq.WithContext(ContextWithRoute(authedReq.Context(), rc))
+	c.SetUserContext(ContextWithRoute(c.UserContext(), rc))
 
 	if d.next == nil {
-		writeJSONError(w, http.StatusNotImplemented, "proxy_not_configured", "dynamic upstream proxy not configured")
-		return
+		return c.Next()
 	}
-	d.next.ServeHTTP(w, authedReq)
+	return d.next(c)
 }
 
-func writeJSONError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{
+func writeJSONError(c *fiber.Ctx, status int, code, message string) error {
+	return c.Status(status).JSON(fiber.Map{
 		"error":   code,
 		"message": message,
 	})

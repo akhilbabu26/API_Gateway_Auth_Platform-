@@ -64,8 +64,7 @@ func TestServer_WithRiskEvaluator(t *testing.T) {
 
 	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
 	req1.Header.Set("X-Tenant-ID", uuid.NewString())
-	rec1 := httptest.NewRecorder()
-	srvAllow.Router().ServeHTTP(rec1, req1)
+	rec1 := doRouterTest(t, srvAllow.Router(), req1)
 
 	if rec1.Code != http.StatusOK || upstreamHits.Load() != 1 {
 		t.Fatalf("expected 200 and 1 upstream hit, got %d (hits=%d)", rec1.Code, upstreamHits.Load())
@@ -79,8 +78,7 @@ func TestServer_WithRiskEvaluator(t *testing.T) {
 
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req2.Header.Set("X-Tenant-ID", uuid.NewString())
-	rec2 := httptest.NewRecorder()
-	srvBlock.Router().ServeHTTP(rec2, req2)
+	rec2 := doRouterTest(t, srvBlock.Router(), req2)
 
 	if rec2.Code != http.StatusForbidden || upstreamHits.Load() != 1 {
 		t.Fatalf("expected 403 and no new upstream hit, got %d (hits=%d)", rec2.Code, upstreamHits.Load())

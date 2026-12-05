@@ -11,6 +11,7 @@ import (
 
 	"gateway/internal/riskclient"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -44,90 +45,108 @@ func TestRiskGuard_EnforcementAndResilience(t *testing.T) {
 
 	t.Run("ALLOW forwards to upstream with X-Device-ID and X-Risk-Tier", func(t *testing.T) {
 		var upstreamCalled atomic.Bool
-		upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app := fiber.New()
+		app.Post("/auth/login", RiskGuard(&stubRiskEvaluator{action: "ALLOW", tier: "LOW"}, cfg), func(c *fiber.Ctx) error {
 			upstreamCalled.Store(true)
-			if r.Header.Get("X-Device-ID") == "" || r.Header.Get("X-Risk-Tier") != "LOW" {
-				t.Errorf("expected injected risk headers, got device=%q tier=%q", r.Header.Get("X-Device-ID"), r.Header.Get("X-Risk-Tier"))
+			if c.Get("X-Device-ID") == "" || c.Get("X-Risk-Tier") != "LOW" {
+				t.Errorf("expected injected risk headers, got device=%q tier=%q", c.Get("X-Device-ID"), c.Get("X-Risk-Tier"))
 			}
-			w.WriteHeader(http.StatusOK)
+			return c.SendStatus(fiber.StatusOK)
 		})
 
-		h := RiskGuard(&stubRiskEvaluator{action: "ALLOW", tier: "LOW"}, cfg)(upstream)
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.Header.Set("X-Tenant-ID", tenantID.String())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
 
-		if rec.Code != http.StatusOK || !upstreamCalled.Load() {
-			t.Fatalf("expected 200 and upstream call, got %d (called=%v)", rec.Code, upstreamCalled.Load())
+		if resp.StatusCode != http.StatusOK || !upstreamCalled.Load() {
+			t.Fatalf("expected 200 and upstream call, got %d (called=%v)", resp.StatusCode, upstreamCalled.Load())
 		}
 	})
 
 	t.Run("CHALLENGE returns 403 without calling upstream", func(t *testing.T) {
 		var upstreamCalled atomic.Bool
-		upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		app := fiber.New()
+		app.Post("/auth/login", RiskGuard(&stubRiskEvaluator{action: "CHALLENGE", tier: "MEDIUM"}, cfg), func(c *fiber.Ctx) error {
 			upstreamCalled.Store(true)
+			return c.SendStatus(fiber.StatusOK)
 		})
 
-		h := RiskGuard(&stubRiskEvaluator{action: "CHALLENGE", tier: "MEDIUM"}, cfg)(upstream)
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.Header.Set("X-Tenant-ID", tenantID.String())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
 
-		if rec.Code != http.StatusForbidden || upstreamCalled.Load() {
-			t.Fatalf("expected 403 and no upstream call, got %d", rec.Code)
+		if resp.StatusCode != http.StatusForbidden || upstreamCalled.Load() {
+			t.Fatalf("expected 403 and no upstream call, got %d", resp.StatusCode)
 		}
 	})
 
 	t.Run("BLOCK returns 403 without calling upstream", func(t *testing.T) {
 		var upstreamCalled atomic.Bool
-		upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		app := fiber.New()
+		app.Post("/auth/login", RiskGuard(&stubRiskEvaluator{action: "BLOCK", tier: "HIGH"}, cfg), func(c *fiber.Ctx) error {
 			upstreamCalled.Store(true)
+			return c.SendStatus(fiber.StatusOK)
 		})
 
-		h := RiskGuard(&stubRiskEvaluator{action: "BLOCK", tier: "HIGH"}, cfg)(upstream)
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.Header.Set("X-Tenant-ID", tenantID.String())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
 
-		if rec.Code != http.StatusForbidden || upstreamCalled.Load() {
-			t.Fatalf("expected 403 and no upstream call, got %d", rec.Code)
+		if resp.StatusCode != http.StatusForbidden || upstreamCalled.Load() {
+			t.Fatalf("expected 403 and no upstream call, got %d", resp.StatusCode)
 		}
 	})
 
 	t.Run("Fail-closed route returns 503 on Risk Engine outage", func(t *testing.T) {
-		upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		app := fiber.New()
+		app.Post("/auth/reset-password", RiskGuard(&stubRiskEvaluator{err: errors.New("timeout")}, cfg), func(c *fiber.Ctx) error {
 			t.Fatal("upstream must not be called on fail-closed outage")
+			return nil
 		})
 
-		h := RiskGuard(&stubRiskEvaluator{err: errors.New("timeout")}, cfg)(upstream)
 		req := httptest.NewRequest(http.MethodPost, "/auth/reset-password", nil)
 		req.Header.Set("X-Tenant-ID", tenantID.String())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
 
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("expected 503 on fail-closed route, got %d", rec.Code)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 on fail-closed route, got %d", resp.StatusCode)
 		}
 	})
 
 	t.Run("Fail-open route forwards with X-Risk-Bypassed on Risk Engine outage", func(t *testing.T) {
 		var upstreamCalled atomic.Bool
-		upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		app := fiber.New()
+		app.Post("/auth/login", RiskGuard(&stubRiskEvaluator{err: errors.New("timeout")}, cfg), func(c *fiber.Ctx) error {
 			upstreamCalled.Store(true)
-			w.WriteHeader(http.StatusOK)
+			return c.SendStatus(fiber.StatusOK)
 		})
 
-		h := RiskGuard(&stubRiskEvaluator{err: errors.New("timeout")}, cfg)(upstream)
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		req.Header.Set("X-Tenant-ID", tenantID.String())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
 
-		if rec.Code != http.StatusOK || !upstreamCalled.Load() || rec.Header().Get("X-Risk-Bypassed") != "true" {
-			t.Fatalf("expected fail-open 200 with X-Risk-Bypassed=true, got %d", rec.Code)
+		if resp.StatusCode != http.StatusOK || !upstreamCalled.Load() || resp.Header.Get("X-Risk-Bypassed") != "true" {
+			t.Fatalf("expected fail-open 200 with X-Risk-Bypassed=true, got %d", resp.StatusCode)
 		}
 	})
 }

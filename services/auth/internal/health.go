@@ -2,9 +2,9 @@ package internal
 
 import (
 	"context"
-	"net/http"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -26,33 +26,35 @@ func NewHealthHandler(pool *pgxpool.Pool, rdb *redis.Client, appEnv string) *Hea
 }
 
 // Liveness (/healthz) returns 200 if the HTTP process is alive.
-func (h *HealthHandler) Liveness(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok","env":"` + h.appEnv + `"}`))
+func (h *HealthHandler) Liveness(c *fiber.Ctx) error {
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"status": "ok",
+		"env":    h.appEnv,
+	})
 }
 
 // Readiness (/readyz) verifies that required backing resources (PostgreSQL, Redis) are operational.
-func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+func (h *HealthHandler) Readiness(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 	defer cancel()
 
-	// Check PostgreSQL
 	if h.pool == nil || h.pool.Ping(ctx) != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"status":"unavailable","database":"down"}`))
-		return
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"status":   "unavailable",
+			"database": "down",
+		})
 	}
 
-	// Check Redis
 	if h.rdb == nil || h.rdb.Ping(ctx).Err() != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"status":"unavailable","redis":"down"}`))
-		return
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"status": "unavailable",
+			"redis":  "down",
+		})
 	}
 
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ready","database":"up","redis":"up"}`))
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"status":   "ready",
+		"database": "up",
+		"redis":    "up",
+	})
 }

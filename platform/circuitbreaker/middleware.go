@@ -38,22 +38,28 @@ func NewMiddleware(breaker *Breaker) func(http.Handler) http.Handler {
 	}
 }
 
-func writeCircuitOpenResponse(w http.ResponseWriter, b *Breaker) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Circuit-Breaker", "OPEN")
-
-	// Calculate Retry-After dynamically
+func retryAfterHeader(b *Breaker) string {
 	remaining := b.RemainingCooldown()
 	if b.State() == StateOpen {
 		seconds := int(math.Ceil(remaining.Seconds()))
 		if seconds < 1 {
 			seconds = 1
 		}
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
-	} else if b.State() == StateHalfOpen {
+		return strconv.Itoa(seconds)
+	}
+	if b.State() == StateHalfOpen {
 		// When Half-Open trial capacity is exhausted, duration is indeterminate.
 		// Provide an advisory 1s retry hint.
-		w.Header().Set("Retry-After", "1")
+		return "1"
+	}
+	return ""
+}
+
+func writeCircuitOpenResponse(w http.ResponseWriter, b *Breaker) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Circuit-Breaker", "OPEN")
+	if retryAfter := retryAfterHeader(b); retryAfter != "" {
+		w.Header().Set("Retry-After", retryAfter)
 	}
 
 	w.WriteHeader(http.StatusServiceUnavailable)

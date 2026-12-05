@@ -20,8 +20,10 @@ import (
 	"platform/postgres"
 	redisclient "platform/redis"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gofiber/fiber/v2"
+	fiberlogger "github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/gofiber/fiber/v2/middleware/requestid"
 )
 
 func main() {
@@ -67,11 +69,17 @@ func main() {
 	defer pool.Close()
 	log.Println("Connected to PostgreSQL successfully.")
 
-	// 3. Run Database Migrations (Fatal if migrations fail)
-	if err := internal.RunMigrations(cfg.DatabaseURL); err != nil {
-		log.Fatalf("Fatal: Database migration failed: %v\n", err)
+	// 3. Run Database Migrations (skip when centralized db-migrator handles schema migrations)
+	if os.Getenv("RUN_MIGRATIONS_ON_STARTUP") != "false" {
+		migURL := os.Getenv("MIGRATION_DATABASE_URL")
+		if migURL == "" {
+			migURL = cfg.DatabaseURL
+		}
+		if err := internal.RunMigrations(migURL); err != nil {
+			log.Fatalf("Fatal: Database migration failed: %v\n", err)
+		}
+		log.Println("Database migrations executed successfully (Goose UP).")
 	}
-	log.Println("Database migrations executed successfully (Goose UP).")
 
 	// 4. Connect to Redis (Fatal if unavailable - OTP and token tracking depend on Redis)
 	rdb, err := redisclient.NewClient(cfg.RedisURL)
@@ -94,52 +102,45 @@ func main() {
 	tenantHandler := internal.NewTenantHandler(tenantRepo, passHasher)
 	healthHandler := internal.NewHealthHandler(pool, rdb, cfg.AppEnv)
 
-	// 6. Router & Middleware Stack
-	r := chi.NewRouter()
-	r.Use(middleware.RequestID)
-	r.Use(internal.CORS(cfg.AllowedOrigins))
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
-
-	r.Get("/healthz", healthHandler.Liveness)
-	r.Get("/readyz", healthHandler.Readiness)
-
-	r.Route("/auth", func(r chi.Router) {
-		r.Post("/register", authHandler.Register)
-		r.Post("/verify-email", authHandler.VerifyEmail)
-		r.Post("/resend-verification", authHandler.ResendVerification)
-		r.Post("/forgot-password", authHandler.ForgotPassword)
-		r.Post("/reset-password", authHandler.ResetPassword)
-		r.Post("/login", authHandler.Login)
-		r.Post("/refresh", authHandler.Refresh)
-		r.Post("/logout", authHandler.Logout)
-	})
-
-	r.Route("/tenants", func(r chi.Router) {
-		r.Post("/register", tenantHandler.Register)
-		r.Group(func(r chi.Router) {
-			r.Use(internal.TenantIdentity(tokenMgr, tenantRepo))
-			r.Get("/me", tenantHandler.Me)
-			r.Get("/{id}", tenantHandler.Get)
-			r.Patch("/{id}", tenantHandler.Update)
-			r.Patch("/{id}/status", tenantHandler.Status)
-		})
-	})
-
-	// 7. Explicit Bind on 0.0.0.0 for Containers & Cloud Instances
-	server := &http.Server{
-		Addr:         "0.0.0.0:" + cfg.Port,
-		Handler:      r,
+	// 6. Fiber App & Middleware Stack
+	app := fiber.New(fiber.Config{
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
-	}
+		BodyLimit:    1 << 20,
+	})
+	app.Use(requestid.New())
+	app.Use(internal.CORS(cfg.AllowedOrigins))
+	app.Use(fiberlogger.New())
+	app.Use(recover.New())
 
+	app.Get("/healthz", healthHandler.Liveness)
+	app.Get("/readyz", healthHandler.Readiness)
+
+	authGroup := app.Group("/auth")
+	authGroup.Post("/register", authHandler.Register)
+	authGroup.Post("/verify-email", authHandler.VerifyEmail)
+	authGroup.Post("/resend-verification", authHandler.ResendVerification)
+	authGroup.Post("/forgot-password", authHandler.ForgotPassword)
+	authGroup.Post("/reset-password", authHandler.ResetPassword)
+	authGroup.Post("/login", authHandler.Login)
+	authGroup.Post("/refresh", authHandler.Refresh)
+	authGroup.Post("/logout", authHandler.Logout)
+
+	tenantsGroup := app.Group("/tenants")
+	tenantsGroup.Post("/register", tenantHandler.Register)
+	tenantsProtected := tenantsGroup.Group("", internal.TenantIdentity(tokenMgr, tenantRepo))
+	tenantsProtected.Get("/me", tenantHandler.Me)
+	tenantsProtected.Get("/:id", tenantHandler.Get)
+	tenantsProtected.Patch("/:id", tenantHandler.Update)
+	tenantsProtected.Patch("/:id/status", tenantHandler.Status)
+
+	// 7. Explicit Bind on 0.0.0.0 for Containers & Cloud Instances
+	addr := "0.0.0.0:" + cfg.Port
 	serverErr := make(chan error, 1)
 	go func() {
-		log.Printf("Auth Service listening on %s (Allowed CORS: %v)...\n", server.Addr, cfg.AllowedOrigins)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Printf("Auth Service listening on %s (Allowed CORS: %v)...\n", addr, cfg.AllowedOrigins)
+		if err := app.Listen(addr); err != nil {
 			serverErr <- err
 		}
 	}()
@@ -158,7 +159,7 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	if err := app.ShutdownWithContext(shutdownCtx); err != nil {
 		log.Fatalf("Server shutdown failed: %v\n", err)
 	}
 	log.Println("Auth server stopped cleanly.")

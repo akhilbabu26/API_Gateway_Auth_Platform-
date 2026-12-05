@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net"
-	"net/http"
 	"strings"
 	"time"
 
 	"gateway/internal/riskclient"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -27,79 +27,74 @@ type RiskGuardConfig struct {
 }
 
 // RiskGuard intercepts sensitive requests, evaluates device risk, and enforces ALLOW/CHALLENGE/BLOCK.
-func RiskGuard(client RiskEvaluator, cfg RiskGuardConfig) func(http.Handler) http.Handler {
+func RiskGuard(client RiskEvaluator, cfg RiskGuardConfig) fiber.Handler {
 	if cfg.EvalTimeout <= 0 {
 		cfg.EvalTimeout = 200 * time.Millisecond
 	}
 
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rawTenant := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
-			tenantID, err := uuid.Parse(rawTenant)
-			if err != nil || tenantID == uuid.Nil {
-				writeJSONError(w, http.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID must be a valid UUID")
-				return
-			}
+	return func(c *fiber.Ctx) error {
+		rawTenant := strings.TrimSpace(c.Get("X-Tenant-ID"))
+		tenantID, err := uuid.Parse(rawTenant)
+		if err != nil || tenantID == uuid.Nil {
+			return writeJSONError(c, fiber.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID must be a valid UUID")
+		}
 
-			telemetry := extractTelemetry(r)
-			var deviceID *uuid.UUID
-			if rawDev := strings.TrimSpace(r.Header.Get("X-Device-ID")); rawDev != "" {
-				if parsed, perr := uuid.Parse(rawDev); perr == nil && parsed != uuid.Nil {
-					deviceID = &parsed
-				}
+		telemetry := extractTelemetry(c)
+		var deviceID *uuid.UUID
+		if rawDev := strings.TrimSpace(c.Get("X-Device-ID")); rawDev != "" {
+			if parsed, perr := uuid.Parse(rawDev); perr == nil && parsed != uuid.Nil {
+				deviceID = &parsed
 			}
+		}
 
-			idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-			if idemKey == "" {
-				idemKey = uuid.NewString()
-			}
+		idemKey := strings.TrimSpace(c.Get("Idempotency-Key"))
+		if idemKey == "" {
+			idemKey = uuid.NewString()
+		}
 
-			evalCtx, cancel := context.WithTimeout(r.Context(), cfg.EvalTimeout)
-			defer cancel()
+		evalCtx, cancel := context.WithTimeout(c.UserContext(), cfg.EvalTimeout)
+		defer cancel()
 
-			resp, err := client.Evaluate(evalCtx, tenantID, extractClientIP(r), idemKey, riskclient.EvaluateRequest{
-				DeviceID:   deviceID,
-				Route:      r.URL.Path,
-				HTTPMethod: r.Method,
-				Telemetry:  telemetry,
-			})
-			if err != nil {
-				routeKey := strings.ToUpper(r.Method) + " " + r.URL.Path
-				if cfg.FailClosedRoutes[routeKey] {
-					slog.Error("risk engine unavailable on fail-closed route", "route", routeKey, "error", err)
-					writeJSONError(w, http.StatusServiceUnavailable, "RISK_UNAVAILABLE", "security risk verification is currently unavailable")
-					return
-				}
-				slog.Warn("risk engine unavailable; failing open", "route", routeKey, "error", err)
-				w.Header().Set("X-Risk-Bypassed", "true")
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			switch resp.Decision.Action {
-			case "ALLOW":
-				r.Header.Set("X-Device-ID", resp.Assessment.DeviceID.String())
-				r.Header.Set("X-Risk-Tier", resp.Assessment.RiskTier)
-				next.ServeHTTP(w, r)
-			case "CHALLENGE":
-				writeJSON(w, http.StatusForbidden, map[string]any{
-					"error":          "CHALLENGE_REQUIRED",
-					"challenge_type": "otp",
-					"device_id":      resp.Assessment.DeviceID,
-					"assessment_id":  resp.Assessment.AssessmentID,
-					"message":        "additional verification required",
-				})
-			case "BLOCK":
-				writeJSONError(w, http.StatusForbidden, "RISK_BLOCKED", "request blocked by device risk policy")
-			default:
-				writeJSONError(w, http.StatusServiceUnavailable, "INVALID_RISK_DECISION", "unexpected risk decision")
-			}
+		resp, err := client.Evaluate(evalCtx, tenantID, extractClientIP(c), idemKey, riskclient.EvaluateRequest{
+			DeviceID:   deviceID,
+			Route:      c.Path(),
+			HTTPMethod: c.Method(),
+			Telemetry:  telemetry,
 		})
+		if err != nil {
+			routeKey := strings.ToUpper(c.Method()) + " " + c.Path()
+			if cfg.FailClosedRoutes[routeKey] {
+				slog.Error("risk engine unavailable on fail-closed route", "route", routeKey, "error", err)
+				return writeJSONError(c, fiber.StatusServiceUnavailable, "RISK_UNAVAILABLE", "security risk verification is currently unavailable")
+			}
+			slog.Warn("risk engine unavailable; failing open", "route", routeKey, "error", err)
+			c.Set("X-Risk-Bypassed", "true")
+			return c.Next()
+		}
+
+		switch resp.Decision.Action {
+		case "ALLOW":
+			c.Request().Header.Set("X-Device-ID", resp.Assessment.DeviceID.String())
+			c.Request().Header.Set("X-Risk-Tier", resp.Assessment.RiskTier)
+			return c.Next()
+		case "CHALLENGE":
+			return writeJSON(c, fiber.StatusForbidden, fiber.Map{
+				"error":          "CHALLENGE_REQUIRED",
+				"challenge_type": "otp",
+				"device_id":      resp.Assessment.DeviceID,
+				"assessment_id":  resp.Assessment.AssessmentID,
+				"message":        "additional verification required",
+			})
+		case "BLOCK":
+			return writeJSONError(c, fiber.StatusForbidden, "RISK_BLOCKED", "request blocked by device risk policy")
+		default:
+			return writeJSONError(c, fiber.StatusServiceUnavailable, "INVALID_RISK_DECISION", "unexpected risk decision")
+		}
 	}
 }
 
-func extractTelemetry(r *http.Request) riskclient.TelemetryPayload {
-	if encoded := strings.TrimSpace(r.Header.Get("X-Device-Telemetry")); encoded != "" {
+func extractTelemetry(c *fiber.Ctx) riskclient.TelemetryPayload {
+	if encoded := strings.TrimSpace(c.Get("X-Device-Telemetry")); encoded != "" {
 		if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil {
 			var p riskclient.TelemetryPayload
 			if json.Unmarshal(raw, &p) == nil && strings.TrimSpace(p.FingerprintSeed) != "" {
@@ -108,9 +103,10 @@ func extractTelemetry(r *http.Request) riskclient.TelemetryPayload {
 		}
 	}
 
-	seed := strings.TrimSpace(r.Header.Get("X-Device-Fingerprint"))
+	ua := c.Get("User-Agent")
+	seed := strings.TrimSpace(c.Get("X-Device-Fingerprint"))
 	if seed == "" {
-		seed = strings.TrimSpace(r.UserAgent())
+		seed = strings.TrimSpace(ua)
 	}
 	if seed == "" {
 		seed = "anonymous-client"
@@ -118,29 +114,28 @@ func extractTelemetry(r *http.Request) riskclient.TelemetryPayload {
 
 	return riskclient.TelemetryPayload{
 		FingerprintSeed: seed,
-		BrowserFamily:   r.UserAgent(),
+		BrowserFamily:   ua,
 	}
 }
 
-func extractClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+func extractClientIP(c *fiber.Ctx) string {
+	if xff := strings.TrimSpace(c.Get("X-Forwarded-For")); xff != "" {
 		return strings.TrimSpace(strings.Split(xff, ",")[0])
 	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+	remoteAddr := c.Context().RemoteAddr().String()
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		return host
 	}
-	return r.RemoteAddr
+	return remoteAddr
 }
 
-func writeJSONError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{
+func writeJSONError(c *fiber.Ctx, status int, code, message string) error {
+	return writeJSON(c, status, fiber.Map{
 		"error":   code,
 		"message": message,
 	})
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+func writeJSON(c *fiber.Ctx, status int, payload any) error {
+	return c.Status(status).JSON(payload)
 }

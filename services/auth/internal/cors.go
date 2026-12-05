@@ -1,9 +1,9 @@
 package internal
 
-import "net/http"
+import "github.com/gofiber/fiber/v2"
 
-// CORS returns a middleware enforcing strict Cross-Origin Resource Sharing rules.
-func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
+// CORS returns a Fiber middleware enforcing strict Cross-Origin Resource Sharing rules.
+func CORS(allowedOrigins []string) fiber.Handler {
 	allowedMap := make(map[string]bool)
 	allowAny := false
 
@@ -15,39 +15,35 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 		}
 	}
 
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-			isAllowed := false
+	return func(c *fiber.Ctx) error {
+		origin := c.Get("Origin")
+		isAllowed := false
 
-			if allowAny {
-				isAllowed = true
-			} else if origin != "" && allowedMap[origin] {
-				isAllowed = true
+		if allowAny {
+			isAllowed = true
+		} else if origin != "" && allowedMap[origin] {
+			isAllowed = true
+		}
+
+		if isAllowed {
+			if origin != "" {
+				c.Set("Access-Control-Allow-Origin", origin)
+			} else if allowAny {
+				c.Set("Access-Control-Allow-Origin", "*")
 			}
+			c.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			c.Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-CSRF-Token, X-Tenant-ID")
+			c.Set("Access-Control-Allow-Credentials", "true")
+			c.Set("Access-Control-Max-Age", "86400")
+		}
 
-			if isAllowed {
-				if origin != "" {
-					w.Header().Set("Access-Control-Allow-Origin", origin)
-				} else if allowAny {
-					w.Header().Set("Access-Control-Allow-Origin", "*")
-				}
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-CSRF-Token, X-Tenant-ID")
-				w.Header().Set("Access-Control-Allow-Credentials", "true")
-				w.Header().Set("Access-Control-Max-Age", "86400")
+		if c.Method() == fiber.MethodOptions {
+			if !isAllowed && origin != "" {
+				return c.SendStatus(fiber.StatusForbidden)
 			}
+			return c.SendStatus(fiber.StatusNoContent)
+		}
 
-			if r.Method == http.MethodOptions {
-				if !isAllowed && origin != "" {
-					w.WriteHeader(http.StatusForbidden)
-					return
-				}
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
+		return c.Next()
 	}
 }

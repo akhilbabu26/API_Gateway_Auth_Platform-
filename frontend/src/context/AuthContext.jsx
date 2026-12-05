@@ -10,6 +10,10 @@ import {
 import {
     login as loginAPI,
     register as registerAPI,
+    registerTenant as registerTenantAPI,
+    getCurrentTenant as getCurrentTenantAPI,
+    getActiveTenantId,
+    setActiveTenantId,
     verifyEmail as verifyEmailAPI,
     resendVerification,
     forgotPassword,
@@ -31,6 +35,13 @@ export function AuthProvider({ children }) {
         }
     });
 
+    const [tenantId, setTenantIdState] = useState(() => getActiveTenantId());
+
+    const updateTenantId = useCallback((tid) => {
+        setActiveTenantId(tid);
+        setTenantIdState(tid ? tid.trim() : "");
+    }, []);
+
     // Prevent multiple refresh requests from running together.
     const refreshPromise = useRef(null);
 
@@ -49,7 +60,17 @@ export function AuthProvider({ children }) {
         return newSession;
     }, []);
 
-    // Register a new user.
+    // Register a new tenant/project and its owner admin user.
+    const registerTenant = async (data) => {
+        const result = await registerTenantAPI(data);
+        const tid = result?.tenant?.tenant_id || result?.tenant_id || "";
+        if (tid) {
+            updateTenantId(tid);
+        }
+        return result;
+    };
+
+    // Register a new member user inside an existing tenant.
     const register = (data) => registerAPI(data);
 
     // Verify email and save returned tokens.
@@ -60,11 +81,22 @@ export function AuthProvider({ children }) {
     };
 
     // Login and save returned tokens.
-    const login = async (data) => {
-        const tokens = await loginAPI(data);
-        saveSession(tokens, data.email);
+    const login = async ({ tenantId: suppliedTenantId, email, password }) => {
+        if (suppliedTenantId !== undefined) {
+            updateTenantId(suppliedTenantId);
+        }
+        const tokens = await loginAPI({ email, password });
+        saveSession(tokens, email);
         return tokens;
     };
+
+    // Fetch current authenticated tenant metadata.
+    const getCurrentTenant = useCallback(async () => {
+        if (!session?.access_token) {
+            throw new Error("Not authenticated");
+        }
+        return getCurrentTenantAPI(session.access_token);
+    }, [session?.access_token]);
 
     // Resend verification OTP.
     const resendOTP = (data) => resendVerification(data);
@@ -146,11 +178,14 @@ export function AuthProvider({ children }) {
 
     const value = {
         session,
+        tenantId,
+        setTenantId: updateTenantId,
         user: session
             ? { email: session.email }
             : null,
         isAuthenticated: Boolean(session?.access_token),
 
+        registerTenant,
         register,
         login,
         verifyEmail,
@@ -159,6 +194,7 @@ export function AuthProvider({ children }) {
         resetUserPassword,
         refresh,
         logout,
+        getCurrentTenant,
     };
 
     return (

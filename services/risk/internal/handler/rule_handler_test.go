@@ -133,10 +133,9 @@ func TestRuleEndpoints(t *testing.T) {
 	}`)))
 	badReq.Header.Set("X-Tenant-ID", tenantID.String())
 	badReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	badRec := httptest.NewRecorder()
-	r.ServeHTTP(badRec, badReq)
-	if badRec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for disallowed field, got %d", badRec.Code)
+	badCode, _, _ := mustTestRequest(t, r, badReq)
+	if badCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for disallowed field, got %d", badCode)
 	}
 
 	// 2. Create rule v1 -> 201
@@ -146,10 +145,9 @@ func TestRuleEndpoints(t *testing.T) {
 	}`)))
 	createReq.Header.Set("X-Tenant-ID", tenantID.String())
 	createReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	createRec := httptest.NewRecorder()
-	r.ServeHTTP(createRec, createReq)
-	if createRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on create, got %d: %s", createRec.Code, createRec.Body.String())
+	createCode, _, createBody := mustTestRequest(t, r, createReq)
+	if createCode != http.StatusCreated {
+		t.Fatalf("expected 201 on create, got %d: %s", createCode, string(createBody))
 	}
 
 	// 3. Publish v2 -> 200
@@ -159,19 +157,17 @@ func TestRuleEndpoints(t *testing.T) {
 	}`)))
 	putReq.Header.Set("X-Tenant-ID", tenantID.String())
 	putReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	putRec := httptest.NewRecorder()
-	r.ServeHTTP(putRec, putReq)
-	if putRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on publish v2, got %d", putRec.Code)
+	putCode, _, _ := mustTestRequest(t, r, putReq)
+	if putCode != http.StatusOK {
+		t.Fatalf("expected 200 on publish v2, got %d", putCode)
 	}
 
 	// 4. Disable -> 200
 	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/rules/EMULATOR_CHECK/status", bytes.NewReader([]byte(`{"is_enabled":false}`)))
 	patchReq.Header.Set("X-Tenant-ID", tenantID.String())
 	patchReq.Header.Set("X-Service-Auth", "Bearer "+tok)
-	patchRec := httptest.NewRecorder()
-	r.ServeHTTP(patchRec, patchReq)
-	if patchRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on status patch, got %d", patchRec.Code)
+	patchCode, _, _ := mustTestRequest(t, r, patchReq)
+	if patchCode != http.StatusOK {
+		t.Fatalf("expected 200 on status patch, got %d", patchCode)
 	}
 }

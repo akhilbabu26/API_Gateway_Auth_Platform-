@@ -1,13 +1,10 @@
 package handler
 
 import (
-	"encoding/json"
-	"net/http"
-
 	"risk/internal/middleware"
 	"risk/internal/service"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -32,22 +29,18 @@ type registerDeviceRequest struct {
 }
 
 // Register handles POST /v1/devices/register.
-func (h *DeviceHandler) Register(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+func (h *DeviceHandler) Register(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
 	var req registerDeviceRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_JSON", "invalid or oversized request payload")
-		return
+	if err := decodeStrictJSON(c, 64*1024, &req); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "INVALID_JSON", "invalid or oversized request payload")
 	}
 
-	res, err := h.svc.RegisterDevice(r.Context(), tenantID, service.RegisterDeviceInput{
+	res, err := h.svc.RegisterDevice(c.UserContext(), tenantID, service.RegisterDeviceInput{
 		DeviceID:        req.DeviceID,
 		UserID:          req.UserID,
 		FingerprintSeed: req.FingerprintSeed,
@@ -57,33 +50,29 @@ func (h *DeviceHandler) Register(w http.ResponseWriter, r *http.Request) {
 		DeviceModel:     req.DeviceModel,
 	})
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, res)
+	return writeJSON(c, fiber.StatusOK, res)
 }
 
-// GetByID handles GET /v1/devices/{deviceId}.
-func (h *DeviceHandler) GetByID(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := middleware.TenantIDFromContext(r.Context())
+// GetByID handles GET /v1/devices/:deviceId.
+func (h *DeviceHandler) GetByID(c *fiber.Ctx) error {
+	tenantID, ok := middleware.TenantIDFromContext(c)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
-		return
+		return writeError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing authenticated tenant context")
 	}
 
-	rawDeviceID := chi.URLParam(r, "deviceId")
+	rawDeviceID := c.Params("deviceId")
 	deviceID, err := uuid.Parse(rawDeviceID)
 	if err != nil || deviceID == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "INVALID_DEVICE_ID", "deviceId must be a valid UUID")
-		return
+		return writeError(c, fiber.StatusBadRequest, "INVALID_DEVICE_ID", "deviceId must be a valid UUID")
 	}
 
-	device, err := h.svc.GetDevice(r.Context(), tenantID, deviceID)
+	device, err := h.svc.GetDevice(c.UserContext(), tenantID, deviceID)
 	if err != nil {
-		mapServiceError(w, err)
-		return
+		return mapServiceError(c, err)
 	}
 
-	writeJSON(w, http.StatusOK, device)
+	return writeJSON(c, fiber.StatusOK, device)
 }

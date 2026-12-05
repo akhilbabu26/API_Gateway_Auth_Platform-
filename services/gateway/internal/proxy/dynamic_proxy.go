@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
@@ -90,6 +90,11 @@ func NewDynamicProxy(cbManager *circuitbreaker.Manager, defaultTimeout time.Dura
 		opt(p)
 	}
 	return p
+}
+
+// FiberHandler adapts DynamicProxy to a Fiber handler while preserving Fiber request IDs.
+func (p *DynamicProxy) FiberHandler() fiber.Handler {
+	return AdaptHTTPHandler(p)
 }
 
 func (p *DynamicProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +210,7 @@ func (p *DynamicProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer lastResp.Body.Close()
 
 	copyResponseHeaders(w.Header(), lastResp.Header)
-	if reqID := middleware.GetReqID(r.Context()); reqID != "" {
+	if reqID := requestIDFromContext(r.Context()); reqID != "" {
 		w.Header().Set("X-Request-Id", reqID)
 	}
 	w.WriteHeader(lastResp.StatusCode)
@@ -257,7 +262,7 @@ func (p *DynamicProxy) buildOutboundRequest(ctx context.Context, r *http.Request
 			outReq.Header.Set("X-Risk-Tier", ra.RiskTier)
 		}
 	}
-	if reqID := middleware.GetReqID(r.Context()); reqID != "" {
+	if reqID := requestIDFromContext(r.Context()); reqID != "" {
 		outReq.Header.Set("X-Request-Id", reqID)
 	}
 
