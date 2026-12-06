@@ -41,7 +41,6 @@ type TenantRepository struct{ pool *pgxpool.Pool }
 
 func NewTenantRepository(pool *pgxpool.Pool) *TenantRepository { return &TenantRepository{pool: pool} }
 
-// Register atomically creates the tenant, owner, and tenant-admin role assignment.
 func (r *TenantRepository) Register(ctx context.Context, name, slug, email, passwordHash string) (*Tenant, *User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

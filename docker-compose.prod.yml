@@ -48,3 +48,13 @@ services:
     ports:
       # Auth service port exposed for application traffic
       - "${AUTH_PORT:-8081}:${AUTH_PORT:-8081}"
+
+  projects-service:
+    restart: always
+    environment:
+      PROJECTS_PORT: ${PROJECTS_PORT:-8082}
+      DATABASE_URL: postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}
+      JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
+      JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}
+    ports:
+      - "${PROJECTS_PORT:-8082}:${PROJECTS_PORT:-8082}"
