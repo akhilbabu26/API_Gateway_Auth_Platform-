@@ -6,29 +6,28 @@ import (
 	"github.com/google/uuid"
 )
 
-// User represents an identity registered under a specific tenant.
+// User represents a developer/user identity stored independently of any tenant or project.
 type User struct {
 	ID           uuid.UUID `json:"user_id"`
-	TenantID     uuid.UUID `json:"tenant_id"`
+	Name         string    `json:"name"`
 	Email        string    `json:"email"`
 	PasswordHash string    `json:"-"`
-	Status       string    `json:"status"` // PENDING_VERIFICATION, ACTIVE, SUSPENDED
+	Roles        []string  `json:"roles,omitempty"`
+	Status       string    `json:"status"` // ACTIVE, PENDING_VERIFICATION, SUSPENDED
 	TokenVersion int       `json:"token_version"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// Role represents a tenant-scoped permission role.
+// Role represents a user-level permission role.
 type Role struct {
-	ID       uuid.UUID `json:"role_id"`
-	TenantID uuid.UUID `json:"tenant_id"`
-	Name     string    `json:"name"`
+	ID   uuid.UUID `json:"role_id"`
+	Name string    `json:"name"`
 }
 
-// RefreshToken represents a stateful rotated session token.
+// RefreshToken represents a stateful rotated user session token.
 type RefreshToken struct {
 	ID        uuid.UUID `json:"token_id"`
-	TenantID  uuid.UUID `json:"tenant_id"`
 	UserID    uuid.UUID `json:"user_id"`
 	TokenHash string    `json:"-"`
 	FamilyID  uuid.UUID `json:"family_id"`
@@ -43,4 +42,5 @@ type TokenPair struct {
 	RefreshToken string `json:"refresh_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
+	User         *User  `json:"user,omitempty"`
 }

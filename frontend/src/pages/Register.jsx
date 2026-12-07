@@ -1,51 +1,28 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
-function toSlug(value) {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
-}
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 function Register() {
   const navigate = useNavigate();
-  const { registerTenant } = useAuth();
+  const { register } = useAuth();
 
   const [formData, setFormData] = useState({
     name: "",
-    slug: "",
     email: "",
     password: "",
     confirmPassword: "",
   });
 
-  const [slugEdited, setSlugEdited] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    if (name === "name") {
-      setFormData((prev) => ({
-        ...prev,
-        name: value,
-        slug: slugEdited ? prev.slug : toSlug(value),
-      }));
-      return;
-    }
-    if (name === "slug") {
-      setSlugEdited(true);
-      setFormData((prev) => ({
-        ...prev,
-        slug: value.toLowerCase().replace(/[^a-z0-9-]/g, ""),
-      }));
-      return;
-    }
     setFormData((prev) => ({
       ...prev,
       [name]: value,
@@ -54,23 +31,34 @@ function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
     setError("");
     setMessage("");
 
     const trimmedName = formData.name.trim();
-    const trimmedSlug = formData.slug.trim();
-    const trimmedEmail = formData.email.trim();
+    const trimmedEmail = formData.email.trim().toLowerCase();
 
     if (!trimmedName) {
-      setError("Project / Tenant name is required.");
+      setError("Full name is required.");
       return;
     }
 
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(trimmedSlug)) {
-      setError(
-        "Slug must be 1–63 lowercase alphanumeric characters or hyphens, starting and ending with a letter or number."
-      );
+    if (trimmedName.length > 100) {
+      setError("Full name must be 100 characters or fewer.");
+      return;
+    }
+
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (formData.password.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+
+    if (new TextEncoder().encode(formData.password).length > 72) {
+      setError("Password must be 72 bytes or fewer.");
       return;
     }
 
@@ -79,36 +67,28 @@ function Register() {
       return;
     }
 
-    if (formData.password.length < 8) {
-      setError("Password must contain at least 8 characters.");
-      return;
-    }
-
     try {
       setLoading(true);
 
-      const response = await registerTenant({
+      const response = await register({
         name: trimmedName,
-        slug: trimmedSlug,
-        owner_email: trimmedEmail,
-        owner_password: formData.password,
+        email: trimmedEmail,
+        password: formData.password,
       });
 
-      const createdTenantId =
-        response?.tenant?.tenant_id || response?.tenant_id || "";
+      const successText =
+        response?.message || "Verification code sent to your email.";
 
-      setMessage("Project and admin account created! Redirecting to login...");
+      setMessage(successText);
 
-      navigate("/", {
+      navigate("/verify-email", {
         state: {
           email: trimmedEmail,
-          tenantId: createdTenantId,
-          registeredMessage:
-            "Project created successfully. Please log in with your Tenant ID, email, and password.",
+          infoMessage: `${successText} Please enter the 6-digit OTP to verify your account.`,
         },
       });
     } catch (err) {
-      setError(err.message || "Tenant registration failed. Please try again.");
+      setError(err.message || "Registration failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -117,38 +97,29 @@ function Register() {
   return (
     <div className="login-container">
       <div className="login-box">
-        <h1>Create Project</h1>
-        <p>Register a new tenant and admin account</p>
+        <h1>Create Account</h1>
+        <p>Register your developer account</p>
 
         <form onSubmit={handleSubmit}>
           <div>
-            <label>Project / Tenant Name</label>
+            <label htmlFor="register-name">Full Name</label>
             <input
+              id="register-name"
               type="text"
               name="name"
-              placeholder="e.g. Acme API"
+              placeholder="Enter your full name"
               value={formData.name}
               onChange={handleChange}
+              autoComplete="name"
+              maxLength={100}
               required
             />
           </div>
 
           <div>
-            <label>Project Slug</label>
+            <label htmlFor="register-email">Email</label>
             <input
-              type="text"
-              name="slug"
-              placeholder="e.g. acme-api"
-              value={formData.slug}
-              onChange={handleChange}
-              required
-              maxLength={63}
-            />
-          </div>
-
-          <div>
-            <label>Admin Email</label>
-            <input
+              id="register-email"
               type="email"
               name="email"
               placeholder="Enter your email"
@@ -160,38 +131,64 @@ function Register() {
           </div>
 
           <div>
-            <label>Password</label>
-            <input
-              type="password"
-              name="password"
-              placeholder="Create a password"
-              value={formData.password}
-              onChange={handleChange}
-              autoComplete="new-password"
-              required
-              minLength={8}
-            />
+            <label htmlFor="register-password">Password</label>
+            <div className="password-field">
+              <input
+                id="register-password"
+                type={showPassword ? "text" : "password"}
+                name="password"
+                placeholder="Create a password (min 8 chars)"
+                value={formData.password}
+                onChange={handleChange}
+                autoComplete="new-password"
+                required
+                minLength={8}
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
 
           <div>
-            <label>Confirm Password</label>
-            <input
-              type="password"
-              name="confirmPassword"
-              placeholder="Confirm your password"
-              value={formData.confirmPassword}
-              onChange={handleChange}
-              autoComplete="new-password"
-              required
-            />
+            <label htmlFor="register-confirm-password">Confirm Password</label>
+            <div className="password-field">
+              <input
+                id="register-confirm-password"
+                type={showConfirmPassword ? "text" : "password"}
+                name="confirmPassword"
+                placeholder="Confirm your password"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                autoComplete="new-password"
+                required
+                minLength={8}
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={
+                  showConfirmPassword
+                    ? "Hide confirm password"
+                    : "Show confirm password"
+                }
+              >
+                {showConfirmPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
 
           {error && <p style={{ color: "red" }}>{error}</p>}
-
           {message && <p style={{ color: "green" }}>{message}</p>}
 
           <button type="submit" disabled={loading}>
-            {loading ? "Creating Project..." : "Create Project"}
+            {loading ? "Registering..." : "Register"}
           </button>
         </form>
 

@@ -1,53 +1,50 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, tenantId: storedTenantId } = useAuth();
+  const { login } = useAuth();
 
-  const initialTenantId = location.state?.tenantId || storedTenantId || "";
   const initialEmail = location.state?.email || "";
-  const registeredMessage = location.state?.registeredMessage || "";
+  const statusBanner =
+    location.state?.registeredMessage || location.state?.message || "";
 
   const [formData, setFormData] = useState({
-    tenantId: initialTenantId,
     email: initialEmail,
     password: "",
   });
 
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const isPendingVerification = error
-    .toLowerCase()
-    .includes("pending verification");
+  const isPendingVerification =
+    error.toLowerCase().includes("not verified") ||
+    error.toLowerCase().includes("pending verification");
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
+    setFormData((prev) => ({
+      ...prev,
       [e.target.name]: e.target.value,
-    });
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
 
-    const trimmedTenantId = formData.tenantId.trim();
-    if (!trimmedTenantId) {
-      setError(
-        "Tenant ID is required. Please enter your Tenant ID or register a new project first."
-      );
+    const trimmedEmail = formData.email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
       return;
     }
 
-    if (!UUID_REGEX.test(trimmedTenantId)) {
-      setError("Invalid Tenant ID format. Must be a valid UUID.");
+    if (!formData.password) {
+      setError("Password is required.");
       return;
     }
 
@@ -55,14 +52,21 @@ function Login() {
       setLoading(true);
 
       await login({
-        tenantId: trimmedTenantId,
-        email: formData.email.trim(),
+        email: trimmedEmail,
         password: formData.password,
       });
 
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (err) {
-      setError(err.message || "Login failed. Please try again.");
+      const msg = err.message || "Login failed. Please try again.";
+      if (
+        msg.toLowerCase().includes("pending verification") ||
+        msg.toLowerCase().includes("not verified")
+      ) {
+        setError("Your email address is not verified.");
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -72,28 +76,19 @@ function Login() {
     <div className="login-container">
       <div className="login-box">
         <h1>Welcome Back</h1>
-        <p>Login to your project</p>
+        <p>Sign in to your developer account</p>
 
-        {registeredMessage && (
-          <p style={{ color: "green" }}>{registeredMessage}</p>
+        {statusBanner && (
+          <p className="status-banner" style={{ color: "green" }}>
+            {statusBanner}
+          </p>
         )}
 
         <form onSubmit={handleSubmit}>
           <div>
-            <label>Tenant ID</label>
+            <label htmlFor="login-email">Email</label>
             <input
-              type="text"
-              name="tenantId"
-              placeholder="Enter your Tenant UUID"
-              value={formData.tenantId}
-              onChange={handleChange}
-              required
-            />
-          </div>
-
-          <div>
-            <label>Email</label>
-            <input
+              id="login-email"
               type="email"
               name="email"
               placeholder="Enter your email"
@@ -105,16 +100,27 @@ function Login() {
           </div>
 
           <div>
-            <label>Password</label>
-            <input
-              type="password"
-              name="password"
-              placeholder="Enter your password"
-              value={formData.password}
-              onChange={handleChange}
-              autoComplete="current-password"
-              required
-            />
+            <label htmlFor="login-password">Password</label>
+            <div className="password-field">
+              <input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                name="password"
+                placeholder="Enter your password"
+                value={formData.password}
+                onChange={handleChange}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
 
           {error && (
@@ -126,11 +132,11 @@ function Login() {
                   className="verify-account-btn"
                   onClick={() =>
                     navigate("/verify-email", {
-                      state: { email: formData.email.trim() },
+                      state: { email: formData.email.trim().toLowerCase() },
                     })
                   }
                 >
-                  Verify Account
+                  Verify Email
                 </button>
               )}
             </div>
@@ -146,7 +152,7 @@ function Login() {
         </p>
 
         <p>
-          Need a new project? <Link to="/register">Create Project</Link>
+          Don&apos;t have an account? <Link to="/register">Register</Link>
         </p>
       </div>
     </div>

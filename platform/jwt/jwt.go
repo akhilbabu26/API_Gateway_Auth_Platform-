@@ -18,10 +18,11 @@ var (
 	ErrExpiredToken = errors.New("jwt: token has expired")
 )
 
-// Claims contains the token payload with multi-tenant identity and RBAC roles.
+// Claims contains the token payload with user identity and RBAC roles.
+// TenantID is optional and omitted when nil for user-level authentication tokens.
 type Claims struct {
 	UserID   uuid.UUID `json:"sub"`
-	TenantID uuid.UUID `json:"tid"`
+	TenantID uuid.UUID `json:"tid,omitzero"`
 	Email    string    `json:"email"`
 	Roles    []string  `json:"roles"`
 	jwt.RegisteredClaims
@@ -55,7 +56,12 @@ func NewTokenManager(secretKey string, issuer string, accessTTL, refreshTTL time
 	}
 }
 
-// GenerateAccessToken mints a stateless JWT containing the user identity, tenant boundary, and assigned roles.
+// GenerateUserAccessToken mints a user-level JWT containing the user's ID (sub), email, and roles without binding to a tenant or project.
+func (tm *TokenManager) GenerateUserAccessToken(userID uuid.UUID, email string, roles []string) (string, error) {
+	return tm.GenerateAccessToken(userID, uuid.Nil, email, roles)
+}
+
+// GenerateAccessToken mints a stateless JWT containing the user identity, optional tenant boundary, and assigned roles.
 func (tm *TokenManager) GenerateAccessToken(userID, tenantID uuid.UUID, email string, roles []string) (string, error) {
 	now := time.Now()
 	claims := Claims{

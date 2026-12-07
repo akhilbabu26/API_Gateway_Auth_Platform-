@@ -12,11 +12,14 @@ import (
 //go:embed migration/*.sql
 var MigrationFS embed.FS
 
-// RunMigrations automatically runs goose migrations for the auth service.
+// RunMigrations executes embedded Goose migrations and idempotent role/account seeding for the auth service.
 func RunMigrations(dbURL string) error {
 	goose.SetTableName("goose_db_version")
 	if err := postgres.Migrate(dbURL, MigrationFS, "migration"); err != nil {
 		return fmt.Errorf("auth migration failed: %w", err)
+	}
+	if err := SeedAccountsFromEnv(dbURL); err != nil {
+		return fmt.Errorf("auth account seeding failed: %w", err)
 	}
 	return nil
 }

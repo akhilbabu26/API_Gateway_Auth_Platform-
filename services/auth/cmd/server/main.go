@@ -91,15 +91,14 @@ func main() {
 
 	// 5. Initialize Components
 	repo := internal.NewPostgresRepository(pool)
-	passHasher := hasher.NewPasswordHasher(nil)
+	legacyHasher := hasher.NewPasswordHasher(nil)
+	passHasher := internal.NewBcryptHasher(0, legacyHasher)
 	tokenMgr := jwt.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, 15*time.Minute, 7*24*time.Hour)
 	otpMgr := otp.NewManager(rdb, 5*time.Minute)
 	mailer := mail.NewLogMailer()
 
 	authSvc := internal.NewService(repo, passHasher, tokenMgr, otpMgr, mailer)
 	authHandler := internal.NewHandler(authSvc)
-	tenantRepo := internal.NewTenantRepository(pool)
-	tenantHandler := internal.NewTenantHandler(tenantRepo, passHasher)
 	healthHandler := internal.NewHealthHandler(pool, rdb, cfg.AppEnv)
 
 	// 6. Fiber App & Middleware Stack
@@ -126,14 +125,6 @@ func main() {
 	authGroup.Post("/login", authHandler.Login)
 	authGroup.Post("/refresh", authHandler.Refresh)
 	authGroup.Post("/logout", authHandler.Logout)
-
-	tenantsGroup := app.Group("/tenants")
-	tenantsGroup.Post("/register", tenantHandler.Register)
-	tenantsProtected := tenantsGroup.Group("", internal.TenantIdentity(tokenMgr, tenantRepo))
-	tenantsProtected.Get("/me", tenantHandler.Me)
-	tenantsProtected.Get("/:id", tenantHandler.Get)
-	tenantsProtected.Patch("/:id", tenantHandler.Update)
-	tenantsProtected.Patch("/:id/status", tenantHandler.Status)
 
 	// 7. Explicit Bind on 0.0.0.0 for Containers & Cloud Instances
 	addr := "0.0.0.0:" + cfg.Port
