@@ -1,36 +1,12 @@
-const API_BASE_URL = "/api/v1/auth";
-const TENANT_STORAGE_KEY = "tenant_id";
+const RAW_BASE_URL = (import.meta.env.VITE_AUTH_API_URL || "http://localhost:8081").trim();
+const AUTH_API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, "");
 
-export function getActiveTenantId() {
-  return localStorage.getItem(TENANT_STORAGE_KEY) || "";
-}
-
-export function setActiveTenantId(tenantId) {
-  if (tenantId) {
-    localStorage.setItem(TENANT_STORAGE_KEY, tenantId.trim());
-  } else {
-    localStorage.removeItem(TENANT_STORAGE_KEY);
-  }
-}
-
-async function authRequest(endpoint, data, requiresTenant = true) {
-  const headers = {
-    "Content-Type": "application/json",
-  };
-
-  if (requiresTenant) {
-    const tenantId = getActiveTenantId();
-    if (!tenantId) {
-      throw new Error(
-        "Missing Tenant ID. Please register a project/tenant first or enter your Tenant ID."
-      );
-    }
-    headers["X-Tenant-ID"] = tenantId;
-  }
-
-  const response = await fetch(`${API_BASE_URL}/${endpoint}`, {
+async function authRequest(endpoint, data) {
+  const response = await fetch(`${AUTH_API_BASE_URL}/auth/${endpoint}`, {
     method: "POST",
-    headers,
+    headers: {
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(data),
   });
 
@@ -42,7 +18,7 @@ async function authRequest(endpoint, data, requiresTenant = true) {
 
   if (!response.ok) {
     const err = new Error(
-      result.message || result.error || "Something went wrong"
+      result.error || result.message || "Something went wrong"
     );
     err.status = response.status;
     throw err;
@@ -51,73 +27,34 @@ async function authRequest(endpoint, data, requiresTenant = true) {
   return result;
 }
 
-// 1. Register
-export const register = (data) =>
-  authRequest("register", data);
+// 1. User Registration: POST /auth/register
+export const register = ({ name, email, password }) =>
+  authRequest("register", { name, email, password });
 
-// 2. Login
-export const login = (data) =>
-  authRequest("login", data);
+// 2. User Login: POST /auth/login
+export const login = ({ email, password }) =>
+  authRequest("login", { email, password });
 
-// 3. Verify email
-export const verifyEmail = (data) =>
-  authRequest("verify-email", data);
+// 3. Verify Email OTP: POST /auth/verify-email
+export const verifyEmail = ({ email, code }) =>
+  authRequest("verify-email", { email, code });
 
-// 4. Resend verification OTP
-export const resendVerification = (data) =>
-  authRequest("resend-verification", data);
+// 4. Resend Verification OTP: POST /auth/resend-verification
+export const resendVerification = ({ email }) =>
+  authRequest("resend-verification", { email });
 
-// 5. Forgot password
-export const forgotPassword = (data) =>
-  authRequest("forgot-password", data);
+// 5. Forgot Password: POST /auth/forgot-password
+export const forgotPassword = ({ email }) =>
+  authRequest("forgot-password", { email });
 
-// 6. Reset password
-export const resetPassword = (data) =>
-  authRequest("reset-password", data);
+// 6. Reset Password: POST /auth/reset-password
+export const resetPassword = ({ email, code, new_password }) =>
+  authRequest("reset-password", { email, code, new_password });
 
-// 7. Refresh token
-export const refreshToken = (data) =>
-  authRequest("refresh", data);
+// 7. Refresh Access Token: POST /auth/refresh
+export const refreshToken = ({ refresh_token }) =>
+  authRequest("refresh", { refresh_token });
 
-// 8. Logout
-export const logout = (data) =>
-  authRequest("logout", data, false);
-
-// 9. Register Tenant (creates tenant + owner user; saves active tenant_id)
-export async function registerTenant(data) {
-  const response = await fetch("/tenants/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const err = new Error(
-      result.message || result.error || "Tenant registration failed"
-    );
-    err.status = response.status;
-    throw err;
-  }
-  const tid = result?.tenant?.tenant_id || result?.tenant_id;
-  if (tid) {
-    setActiveTenantId(tid);
-  }
-  return result;
-}
-
-// 10. Get Current Tenant
-export async function getCurrentTenant(accessToken) {
-  const response = await fetch("/tenants/me", {
-    method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const err = new Error(
-      result.message || result.error || "Failed to load tenant"
-    );
-    err.status = response.status;
-    throw err;
-  }
-  return result;
-}
+// 8. Logout: POST /auth/logout
+export const logout = ({ refresh_token }) =>
+  authRequest("logout", { refresh_token });

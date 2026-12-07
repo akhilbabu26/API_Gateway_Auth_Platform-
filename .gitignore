@@ -43,3 +43,11 @@ bin/
 *.test
 .vscode/
 .idea/
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example

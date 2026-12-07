@@ -1,45 +1,67 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/useAuth";
+import { verifyEmail as verifyEmailAPI } from "../services/authApi";
+
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 function VerifyEmail() {
   const navigate = useNavigate();
-  const { resendOTP, verifyEmail } = useAuth();
+  const location = useLocation();
+  const { resendOTP } = useAuth();
 
+  const queryEmail = new URLSearchParams(location.search).get("email") || "";
   const [formData, setFormData] = useState({
-    email: "",
+    email: location.state?.email || queryEmail,
     code: "",
   });
 
   const [resending, setResending] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(location.state?.infoMessage || "");
   const [error, setError] = useState("");
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
+    const { name, value } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: name === "code" ? value.replace(/\D/g, "").slice(0, 6) : value,
+    }));
   };
 
-  // Verify email using backend API
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setMessage("");
+    setError("");
+
+    const trimmedEmail = formData.email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (!/^\d{6}$/.test(formData.code)) {
+      setError("Please enter a valid 6-digit verification code.");
+      return;
+    }
 
     try {
       setVerifying(true);
-      setMessage("");
-      setError("");
 
-      await verifyEmail({
-        email: formData.email,
+      await verifyEmailAPI({
+        email: trimmedEmail,
         code: formData.code,
       });
 
       setMessage("Email verified successfully!");
 
-      navigate("/");
+      navigate("/", {
+        replace: true,
+        state: {
+          email: trimmedEmail,
+          message: "Email verified successfully. Please login.",
+        },
+      });
     } catch (err) {
       setError(err.message || "Email verification failed.");
     } finally {
@@ -47,10 +69,10 @@ function VerifyEmail() {
     }
   };
 
-  // Resend OTP using backend API
   const handleResendOTP = async () => {
-    if (!formData.email.trim()) {
-      setError("Please enter your email first.");
+    const trimmedEmail = formData.email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError("Please enter a valid email address first.");
       return;
     }
 
@@ -59,12 +81,9 @@ function VerifyEmail() {
       setMessage("");
       setError("");
 
-      const response = await resendOTP({
-        email: formData.email.trim(),
-      });
-
+      const response = await resendOTP({ email: trimmedEmail });
       setMessage(
-        response?.message || "Verification code sent successfully."
+        response?.message || "Verification code sent if the account is unverified."
       );
     } catch (err) {
       setError(err.message || "Failed to resend verification code.");
@@ -77,36 +96,40 @@ function VerifyEmail() {
     <div className="login-container">
       <div className="login-box">
         <h1>Verify Your Email</h1>
-
-        <p>Enter the verification code sent to your email.</p>
+        <p>Enter the 6-digit verification code sent to your email</p>
 
         <form onSubmit={handleSubmit}>
           <div>
-            <label>Email</label>
-
+            <label htmlFor="verify-email">Email</label>
             <input
+              id="verify-email"
               type="email"
               name="email"
               placeholder="Enter your email"
               value={formData.email}
               onChange={handleChange}
+              autoComplete="email"
               required
             />
           </div>
 
           <div>
-            <label>Verification Code</label>
-
+            <label htmlFor="verify-code">Verification Code</label>
             <input
+              id="verify-code"
               type="text"
               name="code"
-              placeholder="Enter your OTP"
+              inputMode="numeric"
+              placeholder="Enter 6-digit OTP"
               value={formData.code}
               onChange={handleChange}
               maxLength={6}
               required
             />
           </div>
+
+          {message && <p style={{ color: "green" }}>{message}</p>}
+          {error && <p style={{ color: "red" }}>{error}</p>}
 
           <button type="submit" disabled={verifying}>
             {verifying ? "Verifying..." : "Verify Email"}
@@ -122,26 +145,8 @@ function VerifyEmail() {
           {resending ? "Sending..." : "Resend OTP"}
         </button>
 
-        {message && (
-          <p style={{ color: "green", marginTop: "12px" }}>
-            {message}
-          </p>
-        )}
-
-        {error && (
-          <p style={{ color: "red", marginTop: "12px" }}>
-            {error}
-          </p>
-        )}
-
         <p>
-          Already verified?{" "}
-          <span
-            onClick={() => navigate("/")}
-            style={{ color: "#2563eb", cursor: "pointer" }}
-          >
-            Login
-          </span>
+          Already verified? <Link to="/">Login</Link>
         </p>
       </div>
     </div>

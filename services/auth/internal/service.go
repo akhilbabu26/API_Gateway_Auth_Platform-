@@ -9,16 +9,17 @@ import (
 	"time"
 
 	"auth/internal/mail"
-	"auth/internal/otp"
-	"platform/hasher"
 	"platform/jwt"
 
 	"github.com/google/uuid"
 )
 
 var (
+	ErrNameRequired        = errors.New("name is required")
+	ErrNameTooLong         = errors.New("name must be 100 characters or fewer")
 	ErrInvalidEmail        = errors.New("invalid email address")
 	ErrPasswordTooShort    = errors.New("password must be at least 8 characters long")
+	ErrPasswordTooLong     = errors.New("password must be 72 bytes or fewer")
 	ErrInvalidCredentials  = errors.New("invalid email or password")
 	ErrAccountSuspended    = errors.New("user account is suspended")
 	ErrUnverifiedAccount   = errors.New("account pending verification: please verify your email first")
@@ -29,15 +30,20 @@ var (
 
 var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
+type OTPManager interface {
+	Generate(ctx context.Context, key string) (string, error)
+	Verify(ctx context.Context, key, inputCode string) (bool, error)
+}
+
 type Service struct {
 	repo         Repository
-	hasher       *hasher.PasswordHasher
+	hasher       PasswordHasher
 	tokenManager *jwt.TokenManager
-	otpMgr       *otp.Manager
+	otpMgr       OTPManager
 	mailer       mail.Mailer
 }
 
-func NewService(repo Repository, hasher *hasher.PasswordHasher, tokenManager *jwt.TokenManager, otpMgr *otp.Manager, mailer mail.Mailer) *Service {
+func NewService(repo Repository, hasher PasswordHasher, tokenManager *jwt.TokenManager, otpMgr OTPManager, mailer mail.Mailer) *Service {
 	return &Service{
 		repo:         repo,
 		hasher:       hasher,
@@ -47,8 +53,16 @@ func NewService(repo Repository, hasher *hasher.PasswordHasher, tokenManager *jw
 	}
 }
 
-// Register creates a new user in PENDING_VERIFICATION and dispatches a 6-digit OTP.
-func (s *Service) Register(ctx context.Context, tenantID uuid.UUID, email, password string) (*User, error) {
+// Register creates a new PENDING_VERIFICATION developer user record and dispatches an email verification OTP.
+func (s *Service) Register(ctx context.Context, name, email, password string) (*User, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, ErrNameRequired
+	}
+	if len(name) > 100 {
+		return nil, ErrNameTooLong
+	}
+
 	email = strings.TrimSpace(strings.ToLower(email))
 	if !emailRegex.MatchString(email) {
 		return nil, ErrInvalidEmail
@@ -56,13 +70,17 @@ func (s *Service) Register(ctx context.Context, tenantID uuid.UUID, email, passw
 	if len(password) < 8 {
 		return nil, ErrPasswordTooShort
 	}
-
-	exists, err := s.repo.TenantExists(ctx, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to verify tenant: %w", err)
+	if len([]byte(password)) > 72 {
+		return nil, ErrPasswordTooLong
 	}
-	if !exists {
-		return nil, ErrTenantNotFound
+	if s.otpMgr == nil {
+		return nil, errors.New("otp service unavailable")
+	}
+
+	if existing, err := s.repo.GetUserByEmail(ctx, email); err == nil && existing != nil {
+		return nil, ErrUserAlreadyExists
+	} else if err != nil && !errors.Is(err, ErrUserNotFound) {
+		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
 
 	passwordHash, err := s.hasher.HashPassword(password)
@@ -70,31 +88,50 @@ func (s *Service) Register(ctx context.Context, tenantID uuid.UUID, email, passw
 		return nil, fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	// 1. Create user in PostgreSQL with status PENDING_VERIFICATION
-	user, err := s.repo.CreateUser(ctx, tenantID, email, passwordHash)
+	user, err := s.repo.CreateUser(ctx, name, email, passwordHash)
 	if err != nil {
 		return nil, err
 	}
-
-	// 2. Generate 6-digit OTP in Redis with 5m TTL
-	otpKey := fmt.Sprintf("%s:register:%s", tenantID, email)
-	code, err := s.otpMgr.Generate(ctx, otpKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate verification otp: %w", err)
+	if len(user.Roles) == 0 {
+		user.Roles = []string{"user"}
 	}
 
-	// 3. Dispatch simulated email
-	_ = s.mailer.SendVerificationCode(ctx, email, code)
+	otpKey := fmt.Sprintf("register:%s", email)
+	code, err := s.otpMgr.Generate(ctx, otpKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate verification code: %w", err)
+	}
+
+	if s.mailer != nil {
+		if err := s.mailer.SendVerificationCode(ctx, email, code); err != nil {
+			return nil, fmt.Errorf("failed to send verification email: %w", err)
+		}
+	}
 
 	return user, nil
 }
 
-// VerifyEmail verifies the OTP, marks user ACTIVE, and issues initial TokenPair.
-func (s *Service) VerifyEmail(ctx context.Context, tenantID uuid.UUID, email, code string) (*TokenPair, error) {
-	email = strings.TrimSpace(strings.ToLower(email))
+// VerifyEmail verifies the OTP, marks a pending user ACTIVE, and issues an initial user-level TokenPair.
+func (s *Service) VerifyEmail(ctx context.Context, email, code string) (*TokenPair, error) {
+	if s.otpMgr == nil {
+		return nil, errors.New("otp service unavailable")
+	}
 
-	// 1. Verify OTP in Redis
-	otpKey := fmt.Sprintf("%s:register:%s", tenantID, email)
+	email = strings.TrimSpace(strings.ToLower(email))
+	code = strings.TrimSpace(code)
+
+	existingUser, err := s.repo.GetUserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, errors.New("user not found")
+		}
+		return nil, fmt.Errorf("failed to load user: %w", err)
+	}
+	if existingUser.Status == "ACTIVE" {
+		return nil, ErrAlreadyVerified
+	}
+
+	otpKey := fmt.Sprintf("register:%s", email)
 	ok, err := s.otpMgr.Verify(ctx, otpKey, code)
 	if err != nil {
 		return nil, err
@@ -103,23 +140,22 @@ func (s *Service) VerifyEmail(ctx context.Context, tenantID uuid.UUID, email, co
 		return nil, errors.New("invalid verification code")
 	}
 
-	// 2. Update user status in DB to ACTIVE
-	if err := s.repo.VerifyUserEmail(ctx, tenantID, email); err != nil {
+	if err := s.repo.VerifyUserEmail(ctx, email); err != nil {
 		return nil, fmt.Errorf("failed to activate user: %w", err)
 	}
 
-	// 3. Look up user
-	user, err := s.repo.GetUserByEmail(ctx, tenantID, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load user: %w", err)
 	}
 
-	// 4. Assign default role
-	_ = s.repo.AssignDefaultRole(ctx, tenantID, user.ID, "member")
-	roles, _ := s.repo.GetUserRoles(ctx, tenantID, user.ID)
+	roles, err := s.repo.GetUserRoles(ctx, user.ID)
+	if err != nil || len(roles) == 0 {
+		roles = []string{"user"}
+	}
+	user.Roles = roles
 
-	// 5. Mint tokens
-	accessToken, err := s.tokenManager.GenerateAccessToken(user.ID, user.TenantID, user.Email, roles)
+	accessToken, err := s.tokenManager.GenerateUserAccessToken(user.ID, user.Email, roles)
 	if err != nil {
 		return nil, fmt.Errorf("failed to mint access token: %w", err)
 	}
@@ -131,7 +167,6 @@ func (s *Service) VerifyEmail(ctx context.Context, tenantID uuid.UUID, email, co
 
 	refreshTokenRecord := &RefreshToken{
 		ID:        uuid.New(),
-		TenantID:  tenantID,
 		UserID:    user.ID,
 		TokenHash: tokenHash,
 		FamilyID:  uuid.New(),
@@ -148,14 +183,19 @@ func (s *Service) VerifyEmail(ctx context.Context, tenantID uuid.UUID, email, co
 		RefreshToken: rawRefreshToken,
 		TokenType:    "Bearer",
 		ExpiresIn:    s.tokenManager.AccessTokenTTL(),
+		User:         user,
 	}, nil
 }
 
-// ResendVerificationCode re-generates and re-dispatches OTP for pending registration.
-func (s *Service) ResendVerificationCode(ctx context.Context, tenantID uuid.UUID, email string) error {
+// ResendVerificationCode re-generates and re-dispatches OTP for pending accounts.
+func (s *Service) ResendVerificationCode(ctx context.Context, email string) error {
+	if s.otpMgr == nil {
+		return errors.New("otp service unavailable")
+	}
+
 	email = strings.TrimSpace(strings.ToLower(email))
 
-	user, err := s.repo.GetUserByEmail(ctx, tenantID, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil {
 		// Anti-enumeration: silently return success if user does not exist
 		return nil
@@ -165,26 +205,33 @@ func (s *Service) ResendVerificationCode(ctx context.Context, tenantID uuid.UUID
 		return ErrAlreadyVerified
 	}
 
-	otpKey := fmt.Sprintf("%s:register:%s", tenantID, email)
+	otpKey := fmt.Sprintf("register:%s", email)
 	code, err := s.otpMgr.Generate(ctx, otpKey)
 	if err != nil {
 		return fmt.Errorf("failed to regenerate otp: %w", err)
 	}
 
-	return s.mailer.SendVerificationCode(ctx, email, code)
+	if s.mailer != nil {
+		return s.mailer.SendVerificationCode(ctx, email, code)
+	}
+	return nil
 }
 
-// ForgotPassword requests a password reset OTP.
-func (s *Service) ForgotPassword(ctx context.Context, tenantID uuid.UUID, email string) error {
+// ForgotPassword requests a password reset OTP for an active user.
+func (s *Service) ForgotPassword(ctx context.Context, email string) error {
+	if s.otpMgr == nil || s.mailer == nil {
+		return nil
+	}
+
 	email = strings.TrimSpace(strings.ToLower(email))
 
-	user, err := s.repo.GetUserByEmail(ctx, tenantID, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil || user.Status != "ACTIVE" {
 		// Anti-enumeration: silently return success
 		return nil
 	}
 
-	otpKey := fmt.Sprintf("%s:reset:%s", tenantID, email)
+	otpKey := fmt.Sprintf("reset:%s", email)
 	code, err := s.otpMgr.Generate(ctx, otpKey)
 	if err != nil {
 		return fmt.Errorf("failed to generate reset otp: %w", err)
@@ -194,14 +241,20 @@ func (s *Service) ForgotPassword(ctx context.Context, tenantID uuid.UUID, email 
 }
 
 // ResetPassword verifies reset OTP, updates password, and revokes all active sessions.
-func (s *Service) ResetPassword(ctx context.Context, tenantID uuid.UUID, email, code, newPassword string) error {
+func (s *Service) ResetPassword(ctx context.Context, email, code, newPassword string) error {
+	if s.otpMgr == nil {
+		return errors.New("otp service unavailable")
+	}
+
 	email = strings.TrimSpace(strings.ToLower(email))
 	if len(newPassword) < 8 {
 		return ErrPasswordTooShort
 	}
+	if len([]byte(newPassword)) > 72 {
+		return ErrPasswordTooLong
+	}
 
-	// 1. Verify OTP in Redis
-	otpKey := fmt.Sprintf("%s:reset:%s", tenantID, email)
+	otpKey := fmt.Sprintf("reset:%s", email)
 	ok, err := s.otpMgr.Verify(ctx, otpKey, code)
 	if err != nil {
 		return err
@@ -210,31 +263,31 @@ func (s *Service) ResetPassword(ctx context.Context, tenantID uuid.UUID, email, 
 		return errors.New("invalid reset code")
 	}
 
-	// 2. Hash new password with Argon2id
 	newHash, err := s.hasher.HashPassword(newPassword)
 	if err != nil {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	// 3. Atomically update password in DB and increment token_version
-	if err := s.repo.UpdateUserPassword(ctx, tenantID, email, newHash); err != nil {
+	if err := s.repo.UpdateUserPassword(ctx, email, newHash); err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}
 
-	// 4. Global Session Invalidation: revoke all existing refresh tokens
-	user, _ := s.repo.GetUserByEmail(ctx, tenantID, email)
+	user, _ := s.repo.GetUserByEmail(ctx, email)
 	if user != nil {
-		_ = s.repo.RevokeAllUserTokens(ctx, tenantID, user.ID)
+		_ = s.repo.RevokeAllUserTokens(ctx, user.ID)
 	}
 
 	return nil
 }
 
-// Login authenticates verified users and returns a TokenPair.
-func (s *Service) Login(ctx context.Context, tenantID uuid.UUID, email, password string) (*TokenPair, error) {
+// Login authenticates a developer by email and password without requiring Tenant ID or Project ID.
+func (s *Service) Login(ctx context.Context, email, password string) (*TokenPair, error) {
 	email = strings.TrimSpace(strings.ToLower(email))
+	if !emailRegex.MatchString(email) || password == "" {
+		return nil, ErrInvalidCredentials
+	}
 
-	user, err := s.repo.GetUserByEmail(ctx, tenantID, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			return nil, ErrInvalidCredentials
@@ -255,12 +308,16 @@ func (s *Service) Login(ctx context.Context, tenantID uuid.UUID, email, password
 		return nil, ErrInvalidCredentials
 	}
 
-	roles, err := s.repo.GetUserRoles(ctx, tenantID, user.ID)
+	roles, err := s.repo.GetUserRoles(ctx, user.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch user roles: %w", err)
 	}
+	if len(roles) == 0 {
+		roles = []string{"user"}
+	}
+	user.Roles = roles
 
-	accessToken, err := s.tokenManager.GenerateAccessToken(user.ID, user.TenantID, user.Email, roles)
+	accessToken, err := s.tokenManager.GenerateUserAccessToken(user.ID, user.Email, roles)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate access token: %w", err)
 	}
@@ -273,7 +330,6 @@ func (s *Service) Login(ctx context.Context, tenantID uuid.UUID, email, password
 	familyID := uuid.New()
 	refreshTokenRecord := &RefreshToken{
 		ID:        uuid.New(),
-		TenantID:  tenantID,
 		UserID:    user.ID,
 		TokenHash: tokenHash,
 		FamilyID:  familyID,
@@ -290,10 +346,16 @@ func (s *Service) Login(ctx context.Context, tenantID uuid.UUID, email, password
 		RefreshToken: rawRefreshToken,
 		TokenType:    "Bearer",
 		ExpiresIn:    s.tokenManager.AccessTokenTTL(),
+		User:         user,
 	}, nil
 }
 
-func (s *Service) RefreshToken(ctx context.Context, tenantID uuid.UUID, rawRefreshToken string) (*TokenPair, error) {
+// RefreshToken validates and rotates a user-level refresh token without requiring Tenant ID.
+func (s *Service) RefreshToken(ctx context.Context, rawRefreshToken string) (*TokenPair, error) {
+	if strings.TrimSpace(rawRefreshToken) == "" {
+		return nil, ErrInvalidCredentials
+	}
+
 	tokenHash := s.tokenManager.HashRefreshToken(rawRefreshToken)
 
 	tokenRecord, err := s.repo.GetRefreshTokenByHash(ctx, tokenHash)
@@ -302,10 +364,6 @@ func (s *Service) RefreshToken(ctx context.Context, tenantID uuid.UUID, rawRefre
 			return nil, ErrInvalidCredentials
 		}
 		return nil, fmt.Errorf("failed to query refresh token: %w", err)
-	}
-
-	if tokenRecord.TenantID != tenantID {
-		return nil, ErrInvalidCredentials
 	}
 
 	if tokenRecord.IsRevoked {
@@ -317,13 +375,27 @@ func (s *Service) RefreshToken(ctx context.Context, tenantID uuid.UUID, rawRefre
 		return nil, ErrRefreshTokenExpired
 	}
 
+	user, err := s.repo.GetUserByID(ctx, tokenRecord.UserID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, ErrInvalidCredentials
+		}
+		return nil, fmt.Errorf("failed to load user: %w", err)
+	}
+	if user.Status == "SUSPENDED" {
+		return nil, ErrAccountSuspended
+	}
+
 	if err := s.repo.RevokeRefreshToken(ctx, tokenRecord.ID); err != nil {
 		return nil, fmt.Errorf("failed to revoke used refresh token: %w", err)
 	}
 
-	roles, _ := s.repo.GetUserRoles(ctx, tenantID, tokenRecord.UserID)
+	roles, err := s.repo.GetUserRoles(ctx, user.ID)
+	if err != nil || len(roles) == 0 {
+		roles = []string{"user"}
+	}
 
-	newAccessToken, err := s.tokenManager.GenerateAccessToken(tokenRecord.UserID, tokenRecord.TenantID, "", roles)
+	newAccessToken, err := s.tokenManager.GenerateUserAccessToken(user.ID, user.Email, roles)
 	if err != nil {
 		return nil, fmt.Errorf("failed to mint new access token: %w", err)
 	}
@@ -335,8 +407,7 @@ func (s *Service) RefreshToken(ctx context.Context, tenantID uuid.UUID, rawRefre
 
 	newRefreshTokenRecord := &RefreshToken{
 		ID:        uuid.New(),
-		TenantID:  tenantID,
-		UserID:    tokenRecord.UserID,
+		UserID:    user.ID,
 		TokenHash: newTokenHash,
 		FamilyID:  tokenRecord.FamilyID,
 		IsRevoked: false,
@@ -355,7 +426,12 @@ func (s *Service) RefreshToken(ctx context.Context, tenantID uuid.UUID, rawRefre
 	}, nil
 }
 
+// Logout invalidates the supplied refresh token so it cannot be reused.
 func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
+	if strings.TrimSpace(rawRefreshToken) == "" {
+		return nil
+	}
+
 	tokenHash := s.tokenManager.HashRefreshToken(rawRefreshToken)
 	tokenRecord, err := s.repo.GetRefreshTokenByHash(ctx, tokenHash)
 	if err != nil {
@@ -363,6 +439,10 @@ func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
 			return nil
 		}
 		return err
+	}
+
+	if tokenRecord.IsRevoked {
+		return nil
 	}
 
 	return s.repo.RevokeRefreshToken(ctx, tokenRecord.ID)

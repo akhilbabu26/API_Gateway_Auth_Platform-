@@ -9,23 +9,21 @@ import (
 
 var (
 	ErrUserNotFound         = errors.New("repository: user not found")
-	ErrUserAlreadyExists    = errors.New("repository: user with this email already exists in tenant")
+	ErrUserAlreadyExists    = errors.New("repository: user with this email already exists")
 	ErrRefreshTokenNotFound = errors.New("repository: refresh token not found")
-	ErrTenantNotFound       = errors.New("repository: tenant not found")
 )
 
-// Repository defines database persistence operations for auth.
+// Repository defines database persistence operations for user-level authentication.
 type Repository interface {
-	TenantExists(ctx context.Context, tenantID uuid.UUID) (bool, error)
-	CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash string) (*User, error)
-	GetUserByEmail(ctx context.Context, tenantID uuid.UUID, email string) (*User, error)
-	GetUserRoles(ctx context.Context, tenantID, userID uuid.UUID) ([]string, error)
-	AssignDefaultRole(ctx context.Context, tenantID, userID uuid.UUID, roleName string) error
+	CreateUser(ctx context.Context, name, email, passwordHash string) (*User, error)
+	GetUserByEmail(ctx context.Context, email string) (*User, error)
+	GetUserByID(ctx context.Context, userID uuid.UUID) (*User, error)
+	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 
 	// Verification & Password Reset
-	VerifyUserEmail(ctx context.Context, tenantID uuid.UUID, email string) error
-	UpdateUserPassword(ctx context.Context, tenantID uuid.UUID, email, newPasswordHash string) error
-	RevokeAllUserTokens(ctx context.Context, tenantID, userID uuid.UUID) error
+	VerifyUserEmail(ctx context.Context, email string) error
+	UpdateUserPassword(ctx context.Context, email, newPasswordHash string) error
+	RevokeAllUserTokens(ctx context.Context, userID uuid.UUID) error
 
 	// Refresh Tokens
 	CreateRefreshToken(ctx context.Context, token *RefreshToken) error

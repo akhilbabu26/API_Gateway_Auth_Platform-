@@ -1,216 +1,205 @@
-import {
-    createContext,
-    useContext,
-    useState,
-    useEffect,
-    useCallback,
-    useRef,
-} from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 
+import { AuthContext } from "./useAuth";
+import { decodeJwtClaims } from "../utils/jwt";
 import {
-    login as loginAPI,
-    register as registerAPI,
-    registerTenant as registerTenantAPI,
-    getCurrentTenant as getCurrentTenantAPI,
-    getActiveTenantId,
-    setActiveTenantId,
-    verifyEmail as verifyEmailAPI,
-    resendVerification,
-    forgotPassword,
-    resetPassword,
-    refreshToken as refreshTokenAPI,
-    logout as logoutAPI,
+  login as loginAPI,
+  register as registerAPI,
+  verifyEmail as verifyEmailAPI,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
+  refreshToken as refreshTokenAPI,
+  logout as logoutAPI,
 } from "../services/authApi";
 
-const AuthContext = createContext(null);
+const SESSION_META_KEY = "auth_session_meta";
 
-const STORAGE_KEY = "auth_session";
-
-export function AuthProvider({ children }) {
-    const [session, setSession] = useState(() => {
-        try {
-            return JSON.parse(localStorage.getItem(STORAGE_KEY)) || null;
-        } catch {
-            return null;
-        }
-    });
-
-    const [tenantId, setTenantIdState] = useState(() => getActiveTenantId());
-
-    const updateTenantId = useCallback((tid) => {
-        setActiveTenantId(tid);
-        setTenantIdState(tid ? tid.trim() : "");
-    }, []);
-
-    // Prevent multiple refresh requests from running together.
-    const refreshPromise = useRef(null);
-
-    const saveSession = useCallback((tokens, email = "") => {
-        const newSession = {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            token_type: tokens.token_type,
-            expires_in: tokens.expires_in,
-            email,
-        };
-
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
-        setSession(newSession);
-
-        return newSession;
-    }, []);
-
-    // Register a new tenant/project and its owner admin user.
-    const registerTenant = async (data) => {
-        const result = await registerTenantAPI(data);
-        const tid = result?.tenant?.tenant_id || result?.tenant_id || "";
-        if (tid) {
-            updateTenantId(tid);
-        }
-        return result;
-    };
-
-    // Register a new member user inside an existing tenant.
-    const register = (data) => registerAPI(data);
-
-    // Verify email and save returned tokens.
-    const verifyEmail = async (data) => {
-        const tokens = await verifyEmailAPI(data);
-        saveSession(tokens, data.email);
-        return tokens;
-    };
-
-    // Login and save returned tokens.
-    const login = async ({ tenantId: suppliedTenantId, email, password }) => {
-        if (suppliedTenantId !== undefined) {
-            updateTenantId(suppliedTenantId);
-        }
-        const tokens = await loginAPI({ email, password });
-        saveSession(tokens, email);
-        return tokens;
-    };
-
-    // Fetch current authenticated tenant metadata.
-    const getCurrentTenant = useCallback(async () => {
-        if (!session?.access_token) {
-            throw new Error("Not authenticated");
-        }
-        return getCurrentTenantAPI(session.access_token);
-    }, [session?.access_token]);
-
-    // Resend verification OTP.
-    const resendOTP = (data) => resendVerification(data);
-
-    // Forgot password.
-    const requestPasswordReset = (data) => forgotPassword(data);
-
-    // Reset password.
-    const resetUserPassword = (data) => resetPassword(data);
-
-    // Refresh access token.
-    const refresh = useCallback(async () => {
-        if (refreshPromise.current) {
-            return refreshPromise.current;
-        }
-
-        const currentSession = JSON.parse(
-            localStorage.getItem(STORAGE_KEY) || "null"
-        );
-
-        if (!currentSession?.refresh_token) {
-            return null;
-        }
-
-        refreshPromise.current = (async () => {
-            try {
-                const tokens = await refreshTokenAPI({
-                    refresh_token: currentSession.refresh_token,
-                });
-
-                return saveSession(tokens, currentSession.email);
-            } catch (error) {
-                localStorage.removeItem(STORAGE_KEY);
-                setSession(null);
-                throw error;
-            } finally {
-                refreshPromise.current = null;
-            }
-        })();
-
-        return refreshPromise.current;
-    }, [saveSession]);
-
-    // Logout.
-    const logout = async () => {
-        const currentSession = session;
-
-        try {
-            if (currentSession?.refresh_token) {
-                await logoutAPI({
-                    refresh_token: currentSession.refresh_token,
-                });
-            }
-        } finally {
-            localStorage.removeItem(STORAGE_KEY);
-            setSession(null);
-        }
-    };
-
-    // Automatically refresh the access token before it expires.
-    useEffect(() => {
-        if (!session?.refresh_token || !session?.expires_in) {
-            return;
-        }
-
-        const refreshTime = Math.max(
-            session.expires_in * 1000 - 60000,
-            1000
-        );
-
-        const timer = setTimeout(() => {
-            refresh().catch(() => {
-                console.log("Session expired. Please login again.");
-            });
-        }, refreshTime);
-
-        return () => clearTimeout(timer);
-    }, [session, refresh]);
-
-    const value = {
-        session,
-        tenantId,
-        setTenantId: updateTenantId,
-        user: session
-            ? { email: session.email }
-            : null,
-        isAuthenticated: Boolean(session?.access_token),
-
-        registerTenant,
-        register,
-        login,
-        verifyEmail,
-        resendOTP,
-        requestPasswordReset,
-        resetUserPassword,
-        refresh,
-        logout,
-        getCurrentTenant,
-    };
-
-    return (
-        <AuthContext.Provider value={value}>
-            {children}
-        </AuthContext.Provider>
-    );
+function readStoredMeta() {
+  try {
+    return JSON.parse(sessionStorage.getItem(SESSION_META_KEY)) || null;
+  } catch {
+    return null;
+  }
 }
 
-// Custom hook to access authentication functions.
-export function useAuth() {
-    const context = useContext(AuthContext);
+function clearStoredMeta() {
+  sessionStorage.removeItem(SESSION_META_KEY);
+  // Remove any legacy tenant/token keys from localStorage
+  localStorage.removeItem("auth_session");
+  localStorage.removeItem("tenant_id");
+}
 
-    if (!context) {
-        throw new Error("useAuth must be used inside AuthProvider");
+function buildUserFromSession(tokens, fallbackUser = null) {
+  const claims = decodeJwtClaims(tokens?.access_token);
+  const apiUser = tokens?.user || fallbackUser || {};
+
+  const roles = Array.isArray(claims?.roles) && claims.roles.length > 0
+    ? claims.roles
+    : Array.isArray(apiUser?.roles) && apiUser.roles.length > 0
+      ? apiUser.roles
+      : ["user"];
+
+  return {
+    user_id: claims?.sub || apiUser?.user_id || "",
+    name: apiUser?.name || "",
+    email: claims?.email || apiUser?.email || "",
+    roles,
+    status: apiUser?.status || "ACTIVE",
+    iat: claims?.iat || null,
+    exp: claims?.exp || null,
+  };
+}
+
+export function AuthProvider({ children }) {
+  // Access token is kept strictly in React memory (never persisted to localStorage).
+  const [accessToken, setAccessToken] = useState(null);
+  const [sessionMeta, setSessionMeta] = useState(() => readStoredMeta());
+  const [initializing, setInitializing] = useState(() => Boolean(readStoredMeta()?.refresh_token));
+
+  // Single-flight lock so concurrent refresh calls never trigger backend replay detection.
+  const refreshPromise = useRef(null);
+
+  const clearSession = useCallback(() => {
+    clearStoredMeta();
+    setAccessToken(null);
+    setSessionMeta(null);
+  }, []);
+
+  const persistSession = useCallback((tokens, fallbackUser = null) => {
+    const user = buildUserFromSession(tokens, fallbackUser);
+    const meta = {
+      refresh_token: tokens.refresh_token,
+      token_type: tokens.token_type || "Bearer",
+      expires_in: tokens.expires_in,
+      user,
+    };
+
+    sessionStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
+    setAccessToken(tokens.access_token);
+    setSessionMeta(meta);
+    return { ...meta, access_token: tokens.access_token };
+  }, []);
+
+  const register = (data) => registerAPI(data);
+
+  const verifyEmail = async (data) => {
+    const tokens = await verifyEmailAPI(data);
+    persistSession(tokens, { email: data.email });
+    return tokens;
+  };
+
+  const login = async ({ email, password }) => {
+    const tokens = await loginAPI({ email, password });
+    persistSession(tokens, { email });
+    return tokens;
+  };
+
+  const resendOTP = (data) => resendVerification(data);
+
+  const requestPasswordReset = (data) => forgotPassword(data);
+
+  const resetUserPassword = async (data) => {
+    const res = await resetPassword(data);
+    // Backend revokes all active sessions on password reset
+    clearSession();
+    return res;
+  };
+
+  const refresh = useCallback(async () => {
+    if (refreshPromise.current) {
+      return refreshPromise.current;
     }
 
-    return context;
+    const currentMeta = readStoredMeta();
+    if (!currentMeta?.refresh_token) {
+      return null;
+    }
+
+    refreshPromise.current = (async () => {
+      try {
+        const tokens = await refreshTokenAPI({
+          refresh_token: currentMeta.refresh_token,
+        });
+        return persistSession(tokens, currentMeta.user);
+      } catch (error) {
+        clearSession();
+        throw error;
+      } finally {
+        refreshPromise.current = null;
+      }
+    })();
+
+    return refreshPromise.current;
+  }, [clearSession, persistSession]);
+
+  const logout = useCallback(async () => {
+    const currentMeta = readStoredMeta();
+    try {
+      if (currentMeta?.refresh_token) {
+        await logoutAPI({ refresh_token: currentMeta.refresh_token });
+      }
+    } catch {
+      // Clear client session even if token was already expired/revoked
+    } finally {
+      clearSession();
+    }
+  }, [clearSession]);
+
+  // Restore in-memory access token on page reload using stored refresh token.
+  useEffect(() => {
+    let active = true;
+    const currentMeta = readStoredMeta();
+    if (!currentMeta?.refresh_token) {
+      return;
+    }
+
+    refresh()
+      .catch(() => {
+        // Session cleared inside refresh()
+      })
+      .finally(() => {
+        if (active) {
+          setInitializing(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refresh]);
+
+  // Proactively rotate access token 60s before expiry while session is active.
+  useEffect(() => {
+    if (!accessToken || !sessionMeta?.refresh_token || !sessionMeta?.expires_in) {
+      return;
+    }
+
+    const refreshDelay = Math.max(sessionMeta.expires_in * 1000 - 60000, 5000);
+    const timer = setTimeout(() => {
+      refresh().catch(() => {
+        // Handled by clearSession in refresh()
+      });
+    }, refreshDelay);
+
+    return () => clearTimeout(timer);
+  }, [accessToken, sessionMeta, refresh]);
+
+  const value = {
+    accessToken,
+    session: sessionMeta ? { ...sessionMeta, access_token: accessToken } : null,
+    user: sessionMeta?.user || null,
+    isAuthenticated: Boolean(accessToken),
+    initializing,
+    register,
+    login,
+    verifyEmail,
+    resendOTP,
+    requestPasswordReset,
+    resetUserPassword,
+    refresh,
+    logout,
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
