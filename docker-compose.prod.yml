@@ -47,6 +47,7 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
       JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}
+<<<<<<< HEAD
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?error CORS_ALLOWED_ORIGINS required in production}
 
   risk-service:
@@ -103,3 +104,19 @@ services:
       GATEWAY_DYNAMIC_ROUTING_ENABLED: ${GATEWAY_DYNAMIC_ROUTING_ENABLED:-true}
       CONTROL_SERVICE_AUTH_SECRET: ${CONTROL_SERVICE_AUTH_SECRET:?error CONTROL_SERVICE_AUTH_SECRET required in production}
       GATEWAY_CONTROL_TIMEOUT: ${GATEWAY_CONTROL_TIMEOUT:-500ms}
+=======
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?error CORS_ALLOWED_ORIGINS required in production (e.g. https://your-app.vercel.app)}
+    ports:
+      # Auth service port exposed for application traffic
+      - "${AUTH_PORT:-8081}:${AUTH_PORT:-8081}"
+
+  projects-service:
+    restart: always
+    environment:
+      PROJECTS_PORT: ${PROJECTS_PORT:-8082}
+      DATABASE_URL: postgres://${POSTGRES_USER:?error POSTGRES_USER required in production}:${POSTGRES_PASSWORD:?error POSTGRES_PASSWORD required in production}@postgres:5432/${POSTGRES_DB:?error POSTGRES_DB required in production}?sslmode=${POSTGRES_SSLMODE:-disable}
+      JWT_SECRET: ${JWT_SECRET:?error JWT_SECRET required in production}
+      JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}
+    ports:
+      - "${PROJECTS_PORT:-8082}:${PROJECTS_PORT:-8082}"
+>>>>>>> 95523ad9719f2d9bca2ea12ca8e00e049ca7e631

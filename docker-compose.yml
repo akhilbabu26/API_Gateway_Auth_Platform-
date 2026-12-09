@@ -205,6 +205,27 @@ services:
       - edge-net
       - internal-net
 
+  projects-service:
+    build:
+      context: .
+      dockerfile: services/projects/Dockerfile
+    container_name: apigateway_projects_service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    environment:
+      PROJECTS_PORT: ${PROJECTS_PORT:-8082}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}
+      JWT_SECRET: ${JWT_SECRET:-super-secret-production-grade-hmac-key-256bit}
+      JWT_ISSUER: ${JWT_ISSUER:-apigateway-auth-service}
+    ports:
+      - "${PROJECTS_PORT:-8082}:${PROJECTS_PORT:-8082}"
+    networks:
+      - internal-net
+
 volumes:
   postgres_data:
   redis_data:
