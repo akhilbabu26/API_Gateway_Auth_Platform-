@@ -3,12 +3,9 @@ go 1.26.3
 use (
 	./platform
 	./services/auth
-<<<<<<< HEAD
 	./services/control
 	./services/gateway
 	./services/migrator
-	./services/risk
-=======
 	./services/projects
->>>>>>> 95523ad9719f2d9bca2ea12ca8e00e049ca7e631
+	./services/risk
 )
