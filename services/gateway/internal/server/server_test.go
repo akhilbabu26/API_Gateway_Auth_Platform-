@@ -1024,3 +1024,53 @@ func TestTenantAndAuthGatewayRouting(t *testing.T) {
 		}
 	})
 }
+
+func TestPlatformProxyRoutes_ProjectsAndControl(t *testing.T) {
+	var projectsPath, controlPath string
+	projectsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		projectsPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer projectsSrv.Close()
+
+	controlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controlPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer controlSrv.Close()
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer authSrv.Close()
+
+	cfg := &config.Config{
+		AppEnv:             "test",
+		AuthServiceURL:     authSrv.URL,
+		ProjectsServiceURL: projectsSrv.URL,
+		ControlServiceURL:  controlSrv.URL,
+		ReadTimeout:        2 * time.Second,
+		WriteTimeout:       2 * time.Second,
+		IdleTimeout:        5 * time.Second,
+		CBFailureThreshold: 3,
+		CBCooldown:         5 * time.Second,
+		CBHalfOpenMaxCalls: 1,
+		JWTSecret:          "test-secret-must-be-at-least-32-bytes-long!!",
+		JWTIssuer:          "test-api-gateway",
+	}
+
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	rec := doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil))
+	if rec.Code != http.StatusOK || projectsPath != "/api/v1/projects" {
+		t.Fatalf("projects proxy: status=%d path=%q, want 200 /api/v1/projects", rec.Code, projectsPath)
+	}
+
+	rec = doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/v1/upstreams", nil))
+	if rec.Code != http.StatusOK || controlPath != "/v1/upstreams" {
+		t.Fatalf("control proxy: status=%d path=%q, want 200 /v1/upstreams", rec.Code, controlPath)
+	}
+}

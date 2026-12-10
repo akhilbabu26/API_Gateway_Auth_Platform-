@@ -15,6 +15,7 @@ COPY services/auth/go.mod services/auth/go.sum* ./services/auth/
 COPY services/control/go.mod services/control/go.sum* ./services/control/
 COPY services/gateway/go.mod services/gateway/go.sum* ./services/gateway/
 COPY services/migrator/go.mod services/migrator/go.sum* ./services/migrator/
+COPY services/projects/go.mod services/projects/go.sum* ./services/projects/
 COPY services/risk/go.mod services/risk/go.sum* ./services/risk/
 
 RUN go mod download

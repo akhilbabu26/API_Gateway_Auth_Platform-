@@ -123,7 +123,7 @@ func main() {
 		healthHandler,
 		ctrlHandler,
 		internalHandler,
-		middleware.AdminAuth(tokenMgr, cfg.JWTIssuer),
+		middleware.AdminAuth(tokenMgr, cfg.JWTIssuer, middleware.NewPostgresMembershipReader(pool)),
 		middleware.InternalServiceAuth(serviceSecret),
 		corsMW,
 	)

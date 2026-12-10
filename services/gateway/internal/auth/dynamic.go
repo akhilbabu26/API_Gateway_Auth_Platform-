@@ -54,6 +54,30 @@ func writeForbidden(c *fiber.Ctx, message string) error {
 	})
 }
 
+// CheckAllowedRoles enforces per-route role-based access when allowedRoles is non-empty.
+// If allowedRoles is empty, any authenticated (or public) request is permitted.
+func CheckAllowedRoles(c *fiber.Ctx, allowedRoles []string) (bool, error) {
+	if len(allowedRoles) == 0 {
+		return true, nil
+	}
+	claims, ok := ClaimsFromContext(c.UserContext())
+	if !ok || claims == nil {
+		return false, writeForbidden(c, "insufficient role permissions")
+	}
+	allowed := make(map[string]struct{}, len(allowedRoles))
+	for _, r := range allowedRoles {
+		if normalized := strings.ToLower(strings.TrimSpace(r)); normalized != "" {
+			allowed[normalized] = struct{}{}
+		}
+	}
+	for _, role := range claims.Roles {
+		if _, exists := allowed[strings.ToLower(strings.TrimSpace(role))]; exists {
+			return true, nil
+		}
+	}
+	return false, writeForbidden(c, "insufficient role permissions")
+}
+
 // AuthenticateDynamicRoute enforces per-route authentication ("none", "jwt", "api_key", "jwt_or_api_key")
 // and binds the authenticated identity to c.UserContext(). It rejects cross-tenant JWTs with 403.
 func AuthenticateDynamicRoute(
@@ -70,7 +94,7 @@ func AuthenticateDynamicRoute(
 	}
 
 	switch mode {
-	case "none":
+	case "none", "public":
 		return true, nil
 
 	case "jwt":

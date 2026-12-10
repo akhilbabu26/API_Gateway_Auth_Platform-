@@ -213,15 +213,15 @@ func (r *ControlRepository) CreateRoute(ctx context.Context, tenantID, actorID u
 		row := tx.QueryRow(ctx, `
 			INSERT INTO routes (
 				tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, $15)
 			RETURNING route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at`,
 			tenantID, rt.UpstreamID, rt.Name, rt.Host, rt.HTTPMethod, rt.PathPattern,
-			rt.StripPrefix, rt.RewritePath, rt.AuthMode, rt.RiskEnabled, rt.RiskFailMode,
+			rt.StripPrefix, rt.RewritePath, rt.AuthMode, rt.AllowedRoles, rt.RiskEnabled, rt.RiskFailMode,
 			rt.TimeoutOverrideMS, nonEmptyJSON(rt.HeaderPolicyJSON), rt.IsActive,
 		)
 		created, err := scanRoute(row)
@@ -245,7 +245,7 @@ func (r *ControlRepository) ListRoutes(ctx context.Context, tenantID uuid.UUID) 
 	err := WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at
 			FROM routes WHERE tenant_id = $1 ORDER BY path_pattern ASC, http_method ASC`, tenantID)
 		if err != nil {
@@ -271,15 +271,15 @@ func (r *ControlRepository) UpdateRoute(ctx context.Context, tenantID, actorID, 
 		row := tx.QueryRow(ctx, `
 			UPDATE routes SET
 				upstream_id = $3, name = $4, host = $5, http_method = $6, path_pattern = $7,
-				strip_prefix = $8, rewrite_path = $9, auth_mode = $10, risk_enabled = $11,
-				risk_fail_mode = $12, timeout_override_ms = $13, header_policy_json = $14,
-				is_active = $15, active_version = active_version + 1, updated_at = NOW()
+				strip_prefix = $8, rewrite_path = $9, auth_mode = $10, allowed_roles = $11, risk_enabled = $12,
+				risk_fail_mode = $13, timeout_override_ms = $14, header_policy_json = $15,
+				is_active = $16, active_version = active_version + 1, updated_at = NOW()
 			WHERE tenant_id = $1 AND route_id = $2
 			RETURNING route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at`,
 			tenantID, routeID, rt.UpstreamID, rt.Name, rt.Host, rt.HTTPMethod, rt.PathPattern,
-			rt.StripPrefix, rt.RewritePath, rt.AuthMode, rt.RiskEnabled, rt.RiskFailMode,
+			rt.StripPrefix, rt.RewritePath, rt.AuthMode, rt.AllowedRoles, rt.RiskEnabled, rt.RiskFailMode,
 			rt.TimeoutOverrideMS, nonEmptyJSON(rt.HeaderPolicyJSON), rt.IsActive,
 		)
 		updated, err := scanRoute(row)
@@ -307,7 +307,7 @@ func (r *ControlRepository) SetRouteRisk(ctx context.Context, tenantID, actorID,
 				active_version = active_version + 1, updated_at = NOW()
 			WHERE tenant_id = $1 AND route_id = $2
 			RETURNING route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at`,
 			tenantID, routeID, enabled, failMode,
 		)
@@ -336,7 +336,7 @@ func (r *ControlRepository) SetRouteStatus(ctx context.Context, tenantID, actorI
 			UPDATE routes SET is_active = $3, active_version = active_version + 1, updated_at = NOW()
 			WHERE tenant_id = $1 AND route_id = $2
 			RETURNING route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at`,
 			tenantID, routeID, active,
 		)
@@ -448,7 +448,7 @@ func (r *ControlRepository) RollbackRoute(ctx context.Context, tenantID, actorID
 				is_active = $15, active_version = active_version + 1, updated_at = NOW()
 			WHERE tenant_id = $1 AND route_id = $2
 			RETURNING route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at`,
 			tenantID, routeID, snap.UpstreamID, snap.Name, snap.Host, snap.HTTPMethod, snap.PathPattern,
 			snap.StripPrefix, snap.RewritePath, snap.AuthMode, snap.RiskEnabled, snap.RiskFailMode,
@@ -712,7 +712,7 @@ func scanRoute(s rowScanner) (*model.Route, error) {
 	var rt model.Route
 	err := s.Scan(
 		&rt.RouteID, &rt.TenantID, &rt.UpstreamID, &rt.Name, &rt.Host, &rt.HTTPMethod, &rt.PathPattern,
-		&rt.StripPrefix, &rt.RewritePath, &rt.AuthMode, &rt.RiskEnabled, &rt.RiskFailMode,
+		&rt.StripPrefix, &rt.RewritePath, &rt.AuthMode, &rt.AllowedRoles, &rt.RiskEnabled, &rt.RiskFailMode,
 		&rt.TimeoutOverrideMS, &rt.HeaderPolicyJSON, &rt.ActiveVersion, &rt.IsActive, &rt.CreatedAt, &rt.UpdatedAt,
 	)
 	if err != nil {

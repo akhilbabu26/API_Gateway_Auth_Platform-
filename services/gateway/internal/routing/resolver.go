@@ -2,6 +2,8 @@ package routing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"platform/jwt"
 	"strings"
@@ -19,6 +21,11 @@ var (
 // TenantDirectory resolves verified hosts or tenant slugs to a tenant UUID.
 type TenantDirectory interface {
 	ResolveTenant(ctx context.Context, host, slug string) (uuid.UUID, error)
+}
+
+// APIKeyDirectory optionally resolves a SHA-256 API key hash to a tenant UUID.
+type APIKeyDirectory interface {
+	ResolveTenantByAPIKeyHash(ctx context.Context, keyHash string) (uuid.UUID, error)
 }
 
 type resolvedEntry struct {
@@ -54,11 +61,22 @@ func NewTenantResolver(directory TenantDirectory, tokenManager *jwt.TokenManager
 
 // ResolveFiber identifies the tenant for an incoming Fiber request and returns the effective path for route matching.
 func (tr *TenantResolver) ResolveFiber(c *fiber.Ctx) (uuid.UUID, string, error) {
-	return tr.Resolve(c.UserContext(), c.Hostname(), c.Path(), c.Get("Authorization"))
+	rawKey := strings.TrimSpace(c.Get("X-API-Key"))
+	if rawKey == "" {
+		if parts := strings.SplitN(strings.TrimSpace(c.Get("Authorization")), " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "ApiKey") {
+			rawKey = strings.TrimSpace(parts[1])
+		}
+	}
+	return tr.ResolveWithAPIKey(c.UserContext(), c.Hostname(), c.Path(), c.Get("Authorization"), rawKey)
 }
 
 // Resolve identifies the tenant from host, path, or Authorization header without trusting X-Tenant-ID.
 func (tr *TenantResolver) Resolve(ctx context.Context, rawHost, rawPath, authHeader string) (uuid.UUID, string, error) {
+	return tr.ResolveWithAPIKey(ctx, rawHost, rawPath, authHeader, "")
+}
+
+// ResolveWithAPIKey identifies the tenant from host, path slug, X-API-Key, or Bearer JWT without trusting X-Tenant-ID.
+func (tr *TenantResolver) ResolveWithAPIKey(ctx context.Context, rawHost, rawPath, authHeader, rawAPIKey string) (uuid.UUID, string, error) {
 	reqPath := normalizePath(rawPath)
 	host := normalizeHost(rawHost)
 
@@ -76,7 +94,18 @@ func (tr *TenantResolver) Resolve(ctx context.Context, rawHost, rawPath, authHea
 		}
 	}
 
-	// 3. Fall back to verified JWT claims if an Authorization Bearer token is present.
+	// 3. Check X-API-Key via APIKeyDirectory (SHA-256 hashed, cached).
+	if rawAPIKey != "" && tr.directory != nil {
+		if apiDir, ok := tr.directory.(APIKeyDirectory); ok {
+			sum := sha256.Sum256([]byte(rawAPIKey))
+			keyHash := hex.EncodeToString(sum[:])
+			if tid, ok := tr.lookupAPIKeyCached(ctx, apiDir, keyHash); ok {
+				return tid, reqPath, nil
+			}
+		}
+	}
+
+	// 4. Fall back to verified JWT claims if an Authorization Bearer token is present.
 	if tr.tokenManager != nil {
 		if tid, ok := tr.resolveFromJWT(authHeader); ok {
 			return tid, reqPath, nil
@@ -96,6 +125,30 @@ func (tr *TenantResolver) lookupCached(ctx context.Context, cacheKey, host, slug
 	}
 
 	tid, err := tr.directory.ResolveTenant(ctx, host, slug)
+	found := err == nil && tid != uuid.Nil
+
+	tr.mu.Lock()
+	tr.cache[cacheKey] = resolvedEntry{
+		tenantID:  tid,
+		found:     found,
+		expiresAt: now.Add(tr.cacheTTL),
+	}
+	tr.mu.Unlock()
+
+	return tid, found
+}
+
+func (tr *TenantResolver) lookupAPIKeyCached(ctx context.Context, apiDir APIKeyDirectory, keyHash string) (uuid.UUID, bool) {
+	cacheKey := "apikey:" + keyHash
+	now := time.Now()
+	tr.mu.RLock()
+	entry, ok := tr.cache[cacheKey]
+	tr.mu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.tenantID, entry.found
+	}
+
+	tid, err := apiDir.ResolveTenantByAPIKeyHash(ctx, keyHash)
 	found := err == nil && tid != uuid.Nil
 
 	tr.mu.Lock()

@@ -339,3 +339,54 @@ func TestContextHelpers(t *testing.T) {
 		t.Errorf("expected false and nil for empty context, got %v, %v", ok, claims)
 	}
 }
+
+func TestCheckAllowedRoles(t *testing.T) {
+	app := fiber.New()
+	app.Get("/open", func(c *fiber.Ctx) error {
+		ok, err := CheckAllowedRoles(c, nil)
+		if !ok {
+			return err
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+	app.Get("/restricted", func(c *fiber.Ctx) error {
+		c.SetUserContext(ContextWithClaims(c.UserContext(), &jwt.Claims{
+			UserID: uuid.New(),
+			Roles:  []string{"coworker"},
+		}))
+		ok, err := CheckAllowedRoles(c, []string{"admin", "coworker"})
+		if !ok {
+			return err
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+	app.Get("/denied", func(c *fiber.Ctx) error {
+		c.SetUserContext(ContextWithClaims(c.UserContext(), &jwt.Claims{
+			UserID: uuid.New(),
+			Roles:  []string{"viewer"},
+		}))
+		ok, err := CheckAllowedRoles(c, []string{"admin", "coworker"})
+		if !ok {
+			return err
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/open", http.StatusOK},
+		{"/restricted", http.StatusOK},
+		{"/denied", http.StatusForbidden},
+	} {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if err != nil {
+			t.Fatalf("%s: app.Test failed: %v", tc.path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.path, resp.StatusCode, tc.want)
+		}
+	}
+}

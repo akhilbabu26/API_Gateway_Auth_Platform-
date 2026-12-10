@@ -99,7 +99,7 @@ func (r *ControlRepository) GetTenantSnapshot(ctx context.Context, tenantID uuid
 		// Active routes
 		rRows, err := tx.Query(ctx, `
 			SELECT route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, risk_enabled, risk_fail_mode,
+				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
 				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at
 			FROM routes WHERE tenant_id = $1 AND is_active = TRUE`, tenantID)
 		if err != nil {
@@ -155,6 +155,26 @@ func (r *ControlRepository) GetTenantSnapshot(ctx context.Context, tenantID uuid
 		return nil, err
 	}
 	return snap, nil
+}
+
+// ResolveTenantByAPIKeyHash resolves an active tenant UUID from a SHA-256 API key hash.
+func (r *ControlRepository) ResolveTenantByAPIKeyHash(ctx context.Context, keyHash string) (uuid.UUID, error) {
+	var tid uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT k.tenant_id
+		FROM api_keys k
+		JOIN tenants t ON t.tenant_id = k.tenant_id
+		WHERE k.key_hash = $1
+		  AND k.status = 'ACTIVE'
+		  AND (k.expires_at IS NULL OR k.expires_at > NOW())
+		  AND t.status = 'ACTIVE'
+		LIMIT 1`,
+		strings.ToLower(strings.TrimSpace(keyHash)),
+	).Scan(&tid)
+	if errors.Is(err, pgx.ErrNoRows) || tid == uuid.Nil {
+		return uuid.Nil, platformerrs.ErrNotFound
+	}
+	return tid, err
 }
 
 // ResolveTenantByHostOrSlug resolves a tenant UUID from a verified custom domain or tenant slug.
