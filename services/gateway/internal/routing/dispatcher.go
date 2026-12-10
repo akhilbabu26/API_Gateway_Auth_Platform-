@@ -107,6 +107,10 @@ func (d *DynamicDispatcher) Handle(c *fiber.Ctx) error {
 		return authErr
 	}
 
+	if allowed, roleErr := auth.CheckAllowedRoles(c, matched.Route.AllowedRoles); !allowed {
+		return roleErr
+	}
+
 	rc := &RouteContext{
 		TenantID: tenantID,
 		Snapshot: snap,

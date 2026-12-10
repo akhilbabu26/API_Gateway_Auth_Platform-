@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
 	fiberlogger "github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/gofiber/fiber/v2/middleware/requestid"
@@ -97,6 +98,11 @@ func NewServer(cfg *config.Config, opts ...ServerOption) (*Server, error) {
 	app.Use(requestid.New())
 	app.Use(fiberlogger.New())
 	app.Use(recover.New())
+	app.Use(cors.New(cors.Config{
+		AllowOrigins: "http://localhost:5173, http://localhost:3000",
+		AllowMethods: "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+		AllowHeaders: "Origin,Content-Type,Accept,Authorization,X-Tenant-ID,X-API-Key",
+	}))
 
 	s := &Server{
 		cfg: cfg,
@@ -312,6 +318,52 @@ func (s *Server) setupProxyRoutes() error {
 	s.app.All("/tenants/*", mountWithRateLimit(s.jwtMiddleware, tenantHandler)...)
 	s.app.All("/api/v1/tenants", mountWithRateLimit(s.jwtMiddleware, apiV1TenantHandler)...)
 	s.app.All("/api/v1/tenants/*", mountWithRateLimit(s.jwtMiddleware, apiV1TenantHandler)...)
+
+	if s.cfg.ProjectsServiceURL != "" {
+		projectsURL, err := url.Parse(s.cfg.ProjectsServiceURL)
+		if err != nil {
+			return fmt.Errorf("server: invalid projects service URL %q: %w", s.cfg.ProjectsServiceURL, err)
+		}
+		projectsBreaker, err := s.cbManager.GetOrCreate("projects-service")
+		if err != nil {
+			return fmt.Errorf("server: failed to create circuit breaker for projects-service: %w", err)
+		}
+		projectsTransport := circuitbreaker.NewRoundTripper(projectsBreaker, circuitbreaker.DefaultClassifier{}, baseTransport)
+		projectsProxy, err := proxy.NewReverseProxy(proxy.ProxyConfig{
+			TargetURL:             projectsURL,
+			Transport:             projectsTransport,
+			ResponseHeaderTimeout: s.cfg.WriteTimeout,
+		})
+		if err != nil {
+			return fmt.Errorf("server: failed to initialize projects reverse proxy: %w", err)
+		}
+		projectsHandler := proxy.AdaptHTTPHandler(projectsProxy)
+		s.app.All("/api/v1/projects", mountWithRateLimit(projectsHandler)...)
+		s.app.All("/api/v1/projects/*", mountWithRateLimit(projectsHandler)...)
+	}
+
+	if s.cfg.ControlServiceURL != "" {
+		controlURL, err := url.Parse(s.cfg.ControlServiceURL)
+		if err != nil {
+			return fmt.Errorf("server: invalid control service URL %q: %w", s.cfg.ControlServiceURL, err)
+		}
+		controlBreaker, err := s.cbManager.GetOrCreate("control-service")
+		if err != nil {
+			return fmt.Errorf("server: failed to create circuit breaker for control-service: %w", err)
+		}
+		controlTransport := circuitbreaker.NewRoundTripper(controlBreaker, circuitbreaker.DefaultClassifier{}, baseTransport)
+		controlProxy, err := proxy.NewReverseProxy(proxy.ProxyConfig{
+			TargetURL:                  controlURL,
+			Transport:                  controlTransport,
+			ResponseHeaderTimeout:      s.cfg.WriteTimeout,
+			PreserveClientTenantHeader: true,
+		})
+		if err != nil {
+			return fmt.Errorf("server: failed to initialize control reverse proxy: %w", err)
+		}
+		controlHandler := proxy.AdaptHTTPHandler(controlProxy)
+		s.app.All("/v1/*", mountWithRateLimit(controlHandler)...)
+	}
 
 	return nil
 }

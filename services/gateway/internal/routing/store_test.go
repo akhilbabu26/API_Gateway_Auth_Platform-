@@ -28,6 +28,10 @@ func (s *stubFetcher) ResolveTenant(_ context.Context, _, _ string) (uuid.UUID, 
 	return uuid.Nil, errors.New("not found")
 }
 
+func (s *stubFetcher) ResolveTenantByAPIKeyHash(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, errors.New("not found")
+}
+
 func TestRouteStore_L1CacheMonotonicVersionAndOutageFallback(t *testing.T) {
 	tenantID := uuid.New()
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)

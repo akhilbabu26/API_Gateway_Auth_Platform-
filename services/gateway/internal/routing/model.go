@@ -42,6 +42,7 @@ type Route struct {
 	StripPrefix       string          `json:"strip_prefix"`
 	RewritePath       string          `json:"rewrite_path"`
 	AuthMode          string          `json:"auth_mode"`
+	AllowedRoles      []string        `json:"allowed_roles,omitempty"`
 	RiskEnabled       bool            `json:"risk_enabled"`
 	RiskFailMode      string          `json:"risk_fail_mode"`
 	TimeoutOverrideMS *int            `json:"timeout_override_ms,omitempty"`

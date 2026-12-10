@@ -223,6 +223,7 @@ func (h *ControlHandler) CreateRoute(c *fiber.Ctx) error {
 		StripPrefix       string          `json:"strip_prefix"`
 		RewritePath       string          `json:"rewrite_path"`
 		AuthMode          string          `json:"auth_mode"`
+		AllowedRoles      []string        `json:"allowed_roles"`
 		RiskEnabled       bool            `json:"risk_enabled"`
 		RiskFailMode      string          `json:"risk_fail_mode"`
 		TimeoutOverrideMS *int            `json:"timeout_override_ms"`
@@ -239,7 +240,7 @@ func (h *ControlHandler) CreateRoute(c *fiber.Ctx) error {
 	res, err := h.svc.CreateRoute(c.UserContext(), tenantID, actorID, model.Route{
 		UpstreamID: req.UpstreamID, Name: req.Name, Host: req.Host, HTTPMethod: req.HTTPMethod,
 		PathPattern: req.PathPattern, StripPrefix: req.StripPrefix, RewritePath: req.RewritePath,
-		AuthMode: req.AuthMode, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
+		AuthMode: req.AuthMode, AllowedRoles: req.AllowedRoles, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
 		TimeoutOverrideMS: req.TimeoutOverrideMS, HeaderPolicyJSON: req.HeaderPolicy, IsActive: active,
 	})
 	if err != nil {
@@ -278,6 +279,7 @@ func (h *ControlHandler) UpdateRoute(c *fiber.Ctx) error {
 		StripPrefix       string          `json:"strip_prefix"`
 		RewritePath       string          `json:"rewrite_path"`
 		AuthMode          string          `json:"auth_mode"`
+		AllowedRoles      []string        `json:"allowed_roles"`
 		RiskEnabled       bool            `json:"risk_enabled"`
 		RiskFailMode      string          `json:"risk_fail_mode"`
 		TimeoutOverrideMS *int            `json:"timeout_override_ms"`
@@ -294,7 +296,7 @@ func (h *ControlHandler) UpdateRoute(c *fiber.Ctx) error {
 	res, err := h.svc.UpdateRoute(c.UserContext(), tenantID, actorID, routeID, model.Route{
 		UpstreamID: req.UpstreamID, Name: req.Name, Host: req.Host, HTTPMethod: req.HTTPMethod,
 		PathPattern: req.PathPattern, StripPrefix: req.StripPrefix, RewritePath: req.RewritePath,
-		AuthMode: req.AuthMode, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
+		AuthMode: req.AuthMode, AllowedRoles: req.AllowedRoles, RiskEnabled: req.RiskEnabled, RiskFailMode: req.RiskFailMode,
 		TimeoutOverrideMS: req.TimeoutOverrideMS, HeaderPolicyJSON: req.HeaderPolicy, IsActive: active,
 	})
 	if err != nil {

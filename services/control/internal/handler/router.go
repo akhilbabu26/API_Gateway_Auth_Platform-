@@ -39,6 +39,7 @@ func NewRouter(
 		internal := app.Group("/internal/v1", serviceAuth)
 		internal.Get("/tenants/:tenantId/snapshot", internalH.GetTenantSnapshot)
 		internal.Get("/resolve", internalH.ResolveTenant)
+		internal.Post("/resolve/api-key", internalH.ResolveAPIKey)
 	}
 
 	v1 := app.Group("/v1", adminAuth)

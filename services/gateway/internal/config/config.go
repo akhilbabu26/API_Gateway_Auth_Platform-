@@ -22,6 +22,9 @@ type Config struct {
 	// AuthServiceURL is the upstream base URL for routing authentication requests.
 	AuthServiceURL string
 
+	// ProjectsServiceURL is the upstream base URL for routing project management requests.
+	ProjectsServiceURL string
+
 	// ReadTimeout is the maximum duration for reading the entire incoming request.
 	ReadTimeout time.Duration
 
@@ -209,6 +212,15 @@ func LoadFromEnv() (*Config, error) {
 			controlServiceURL = "http://localhost:8083"
 		}
 	}
+
+	projectsServiceURL := strings.TrimSpace(os.Getenv("PROJECTS_SERVICE_URL"))
+	if projectsServiceURL == "" {
+		if appEnv == "production" {
+			projectsServiceURL = "http://projects-service:8084"
+		} else {
+			projectsServiceURL = "http://localhost:8084"
+		}
+	}
 	controlServiceSecret := strings.TrimSpace(os.Getenv("CONTROL_SERVICE_AUTH_SECRET"))
 	if controlServiceSecret == "" {
 		controlServiceSecret = riskServiceSecret
@@ -219,6 +231,7 @@ func LoadFromEnv() (*Config, error) {
 		AppEnv:                   appEnv,
 		Port:                     port,
 		AuthServiceURL:           authServiceURL,
+		ProjectsServiceURL:       projectsServiceURL,
 		ReadTimeout:              readTimeout,
 		WriteTimeout:             writeTimeout,
 		IdleTimeout:              idleTimeout,

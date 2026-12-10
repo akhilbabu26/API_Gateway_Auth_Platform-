@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,7 @@ const (
 type SnapshotFetcher interface {
 	FetchSnapshot(ctx context.Context, tenantID uuid.UUID) (*TenantSnapshot, error)
 	ResolveTenant(ctx context.Context, host, slug string) (uuid.UUID, error)
+	ResolveTenantByAPIKeyHash(ctx context.Context, keyHash string) (uuid.UUID, error)
 }
 
 type l1Entry struct {
@@ -107,6 +109,39 @@ func (c *ControlHTTPClient) ResolveTenant(ctx context.Context, host, slug string
 	return uuid.Parse(body.TenantID)
 }
 
+func (c *ControlHTTPClient) ResolveTenantByAPIKeyHash(ctx context.Context, keyHash string) (uuid.UUID, error) {
+	tok, err := c.mintToken()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	payload, _ := json.Marshal(struct {
+		APIKeyHash string `json:"api_key_hash"`
+	}{APIKeyHash: keyHash})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/v1/resolve/api-key", bytes.NewReader(payload))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Service-Auth", "Bearer "+tok)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return uuid.Nil, fmt.Errorf("control api-key resolve returned status %d", resp.StatusCode)
+	}
+	var body struct {
+		TenantID string `json:"tenant_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return uuid.Nil, err
+	}
+	return uuid.Parse(body.TenantID)
+}
+
 func (c *ControlHTTPClient) mintToken() (string, error) {
 	now := time.Now()
 	claims := struct {
@@ -177,6 +212,13 @@ func (s *RouteStore) GetSnapshot(ctx context.Context, tenantID uuid.UUID) (*Tena
 		return nil, err
 	}
 	return res.(*TenantSnapshot), nil
+}
+
+func (s *RouteStore) ResolveTenantByAPIKeyHash(ctx context.Context, keyHash string) (uuid.UUID, error) {
+	if s.fetcher == nil {
+		return uuid.Nil, fmt.Errorf("control fetcher not configured")
+	}
+	return s.fetcher.ResolveTenantByAPIKeyHash(ctx, keyHash)
 }
 
 // ResolveTenant resolves a tenant UUID from a verified hostname or slug.

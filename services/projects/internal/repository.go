@@ -49,6 +49,15 @@ func (r *PostgresRepository) CreateProject(ctx context.Context, p *Project) erro
 	if err != nil {
 		return fmt.Errorf("insert project owner membership: %w", err)
 	}
+	// Provision matching 1:1 tenant record so Control Plane resources (upstreams, routes, api_keys)
+	// referencing tenants(tenant_id) can be created for this project without FK violations.
+	// Omit owner_id because fk_tenants_owner_tenant is a composite FK (tenant_id, owner_id) -> users(tenant_id, user_id)
+	// and user-level accounts have users.tenant_id = NULL; ownership is tracked in projects & project_memberships.
+	tenantSlug := fmt.Sprintf("proj-%s", p.ID.String()[:12])
+	_, err = tx.Exec(ctx, `INSERT INTO tenants(tenant_id,name,slug,status) VALUES($1,$2,$3,'ACTIVE') ON CONFLICT (tenant_id) DO NOTHING`, p.ID, p.Name, tenantSlug)
+	if err != nil {
+		return fmt.Errorf("provision project tenant: %w", err)
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit project creation: %w", err)
 	}
