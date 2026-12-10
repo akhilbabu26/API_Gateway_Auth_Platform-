@@ -1,0 +1,306 @@
+{
+  "info": {
+    "name": "API Gateway Platform — E2E Workflow",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "End-to-end Postman collection for Auth, Projects, Control Plane, and API Gateway Runtime."
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8080" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" },
+    { "key": "project_id", "value": "" },
+    { "key": "upstream_id", "value": "" },
+    { "key": "route_id", "value": "" },
+    { "key": "api_key_id", "value": "" },
+    { "key": "api_key", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Auth",
+      "item": [
+        {
+          "name": "Register Developer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Akhil\",\n  \"email\": \"akhil@example.com\",\n  \"password\": \"StrongPass123!\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Verify Email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.access_token) pm.collectionVariables.set('access_token', j.access_token);",
+                  "if (j.refresh_token) pm.collectionVariables.set('refresh_token', j.refresh_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/auth/verify-email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"akhil@example.com\",\n  \"code\": \"123456\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.access_token) pm.collectionVariables.set('access_token', j.access_token);",
+                  "if (j.refresh_token) pm.collectionVariables.set('refresh_token', j.refresh_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"akhil@example.com\",\n  \"password\": \"StrongPass123!\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Projects",
+      "item": [
+        {
+          "name": "Create Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const id = j?.data?.id || j?.data?.project_id || j?.id;",
+                  "if (id) pm.collectionVariables.set('project_id', id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/v1/projects",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Payment API\",\n  \"description\": \"Payment processing service\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Projects",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": "{{base_url}}/api/v1/projects"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Upstreams",
+      "item": [
+        {
+          "name": "Create Upstream",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j?.upstream_id) pm.collectionVariables.set('upstream_id', j.upstream_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/v1/upstreams",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"httpbin-service\",\n  \"lb_strategy\": \"round_robin\",\n  \"health_check_path\": \"/health\",\n  \"timeout_ms\": 5000,\n  \"max_retries\": 2,\n  \"cb_failure_threshold\": 5,\n  \"cb_cooldown_ms\": 10000,\n  \"cb_half_open_max_calls\": 2,\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Add Upstream Target",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/v1/upstreams/{{upstream_id}}/targets",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_url\": \"https://httpbin.org\",\n  \"weight\": 100,\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "List Upstreams",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" }
+            ],
+            "url": "{{base_url}}/v1/upstreams"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Routes & Middlewares",
+      "item": [
+        {
+          "name": "Create Route",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j?.route_id) pm.collectionVariables.set('route_id', j.route_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/v1/routes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Payments\",\n  \"http_method\": \"POST\",\n  \"path_pattern\": \"/payments/*\",\n  \"upstream_id\": \"{{upstream_id}}\",\n  \"auth_mode\": \"api_key\",\n  \"allowed_roles\": [\"admin\", \"coworker\"],\n  \"risk_enabled\": false,\n  \"risk_fail_mode\": \"closed\",\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Configure Route Rate Limit",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/v1/routes/{{route_id}}/rate-limit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"requests_per_window\": 100,\n  \"window_seconds\": 60,\n  \"key_strategy\": \"ip\",\n  \"failure_mode\": \"open\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Routes",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" }
+            ],
+            "url": "{{base_url}}/v1/routes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. API Keys",
+      "item": [
+        {
+          "name": "Generate API Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j?.api_key_id) pm.collectionVariables.set('api_key_id', j.api_key_id);",
+                  "if (j?.plaintext_key) pm.collectionVariables.set('api_key', j.plaintext_key);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/v1/api-keys",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"mobile-app\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List API Keys",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-Tenant-ID", "value": "{{project_id}}" }
+            ],
+            "url": "{{base_url}}/v1/api-keys"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Gateway Runtime",
+      "item": [
+        {
+          "name": "Call POST /payments with X-API-Key",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 100\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
