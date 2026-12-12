@@ -95,7 +95,11 @@ func main() {
 	passHasher := internal.NewBcryptHasher(0, legacyHasher)
 	tokenMgr := jwt.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, 15*time.Minute, 7*24*time.Hour)
 	otpMgr := otp.NewManager(rdb, 5*time.Minute)
-	mailer := mail.NewLogMailer()
+	var mailer mail.Mailer = mail.NewLogMailer()
+	if smtpHost, smtpUser := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_USER"); smtpHost != "" && smtpUser != "" {
+		mailer = mail.NewSMTPMailer(smtpHost, os.Getenv("SMTP_PORT"), smtpUser, os.Getenv("SMTP_PASS"), os.Getenv("SMTP_FROM"))
+		log.Printf("SMTP Mailer enabled (host: %s)", smtpHost)
+	}
 
 	authSvc := internal.NewService(repo, passHasher, tokenMgr, otpMgr, mailer)
 	authHandler := internal.NewHandler(authSvc)
