@@ -34,6 +34,9 @@ func RiskGuard(client RiskEvaluator, cfg RiskGuardConfig) fiber.Handler {
 
 	return func(c *fiber.Ctx) error {
 		rawTenant := strings.TrimSpace(c.Get("X-Tenant-ID"))
+		if rawTenant == "" {
+			return c.Next()
+		}
 		tenantID, err := uuid.Parse(rawTenant)
 		if err != nil || tenantID == uuid.Nil {
 			return writeJSONError(c, fiber.StatusBadRequest, "INVALID_TENANT_ID", "X-Tenant-ID must be a valid UUID")
