@@ -67,6 +67,11 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       AUTH_PORT: ${AUTH_PORT:-8081}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       RUN_MIGRATIONS_ON_STARTUP: "false"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123}@postgres:5432/${POSTGRES_DB:-apigateway_auth}?sslmode=disable}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
