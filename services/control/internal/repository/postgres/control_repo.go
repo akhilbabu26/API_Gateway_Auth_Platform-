@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	platformerrs "platform/errors"
 	"control/internal/model"
@@ -244,21 +245,53 @@ func (r *ControlRepository) ListRoutes(ctx context.Context, tenantID uuid.UUID) 
 	var out []model.Route
 	err := WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT route_id, tenant_id, upstream_id, name, host, http_method, path_pattern,
-				strip_prefix, rewrite_path, auth_mode, allowed_roles, risk_enabled, risk_fail_mode,
-				timeout_override_ms, header_policy_json, active_version, is_active, created_at, updated_at
-			FROM routes WHERE tenant_id = $1 ORDER BY path_pattern ASC, http_method ASC`, tenantID)
+			SELECT r.route_id, r.tenant_id, r.upstream_id, r.name, r.host, r.http_method, r.path_pattern,
+				r.strip_prefix, r.rewrite_path, r.auth_mode, r.allowed_roles, r.risk_enabled, r.risk_fail_mode,
+				r.timeout_override_ms, r.header_policy_json, r.active_version, r.is_active, r.created_at, r.updated_at,
+				rl.route_id, rl.tenant_id, rl.enabled, rl.requests_per_window, rl.window_seconds, rl.key_strategy, rl.failure_mode, rl.updated_at
+			FROM routes r
+			LEFT JOIN route_rate_limits rl
+				ON rl.tenant_id = r.tenant_id AND rl.route_id = r.route_id
+			WHERE r.tenant_id = $1
+			ORDER BY r.path_pattern ASC, r.http_method ASC`, tenantID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		out = make([]model.Route, 0)
 		for rows.Next() {
-			rt, err := scanRoute(rows)
-			if err != nil {
+			var (
+				rt          model.Route
+				rlRouteID   *uuid.UUID
+				rlTenantID  *uuid.UUID
+				rlEnabled   *bool
+				rlReqs      *int
+				rlWindow    *int
+				rlKeyStrat  *string
+				rlFailMode  *string
+				rlUpdatedAt *time.Time
+			)
+			if err := rows.Scan(
+				&rt.RouteID, &rt.TenantID, &rt.UpstreamID, &rt.Name, &rt.Host, &rt.HTTPMethod, &rt.PathPattern,
+				&rt.StripPrefix, &rt.RewritePath, &rt.AuthMode, &rt.AllowedRoles, &rt.RiskEnabled, &rt.RiskFailMode,
+				&rt.TimeoutOverrideMS, &rt.HeaderPolicyJSON, &rt.ActiveVersion, &rt.IsActive, &rt.CreatedAt, &rt.UpdatedAt,
+				&rlRouteID, &rlTenantID, &rlEnabled, &rlReqs, &rlWindow, &rlKeyStrat, &rlFailMode, &rlUpdatedAt,
+			); err != nil {
 				return err
 			}
-			out = append(out, *rt)
+			if rlRouteID != nil && rlTenantID != nil && rlEnabled != nil && rlReqs != nil && rlWindow != nil && rlKeyStrat != nil && rlFailMode != nil && rlUpdatedAt != nil {
+				rt.RateLimit = &model.RouteRateLimit{
+					RouteID:           *rlRouteID,
+					TenantID:          *rlTenantID,
+					Enabled:           *rlEnabled,
+					RequestsPerWindow: *rlReqs,
+					WindowSeconds:     *rlWindow,
+					KeyStrategy:       *rlKeyStrat,
+					FailureMode:       *rlFailMode,
+					UpdatedAt:         *rlUpdatedAt,
+				}
+			}
+			out = append(out, rt)
 		}
 		return rows.Err()
 	})

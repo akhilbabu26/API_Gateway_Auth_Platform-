@@ -1,31 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/useAuth";
 import { gatewayApi } from "../services/gatewayApi";
+import {
+  EMPTY_ROUTE,
+  clearStoredSelection,
+  readStoredProjectId,
+  readStoredRouteId,
+  resolveSelectedProjectId,
+  resolveSelectedRoute,
+  saveRouteAndRateLimit,
+  selectRouteState,
+  shouldPreserveDirtyRouteForm,
+  writeStoredProjectId,
+  writeStoredRouteId,
+} from "../utils/routeMiddlewareState";
 import "./Dashboard.css";
-
-const EMPTY_ROUTE = {
-  route_id: "",
-  name: "",
-  http_method: "GET",
-  path_pattern: "",
-  strip_prefix: "",
-  rewrite_path: "",
-  upstream_id: "",
-  rate_enabled: false,
-  requests_per_window: 1000,
-  window_seconds: 60,
-  risk_enabled: false,
-  risk_fail_mode: "closed",
-  auth_enabled: false,
-  auth_mode: "jwt",
-  allowed_roles: ["admin", "coworker"],
-};
 
 export default function Dashboard() {
   const { user, accessToken, logout } = useAuth();
+  const hasAccessToken = Boolean(accessToken);
+  const accessTokenRef = useRef(accessToken);
+  const savingRouteRef = useRef(false);
+  const routeFormDirtyRef = useRef(false);
+  const activeRouteIdRef = useRef("");
 
   const [projects, setProjects] = useState([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState(() => readStoredProjectId());
   const [activeTab, setActiveTab] = useState("routes");
 
   const [routes, setRoutes] = useState([]);
@@ -34,6 +34,7 @@ export default function Dashboard() {
   const [apiKeys, setApiKeys] = useState([]);
 
   const [routeForm, setRouteForm] = useState(EMPTY_ROUTE);
+  const [savingRoute, setSavingRoute] = useState(false);
   const [roleInput, setRoleInput] = useState("");
 
   const [showCreateProject, setShowCreateProject] = useState(false);
@@ -74,87 +75,131 @@ export default function Dashboard() {
     [projects, selectedProjectId]
   );
 
+  const applySelectedRoute = useCallback((r, projectId) => {
+    routeFormDirtyRef.current = false;
+    activeRouteIdRef.current = r.route_id || "";
+    if (projectId && r.route_id) {
+      writeStoredRouteId(projectId, r.route_id);
+    }
+    setRouteForm(selectRouteState(r));
+  }, []);
+
+  const selectRoute = useCallback(
+    (r) => {
+      setError("");
+      setNotice("");
+      applySelectedRoute(r, selectedProjectId);
+    },
+    [applySelectedRoute, selectedProjectId]
+  );
+
+  function updateRouteForm(updater) {
+    routeFormDirtyRef.current = true;
+    setError("");
+    setNotice("");
+    setRouteForm(updater);
+  }
+
   const loadProjects = useCallback(async () => {
-    if (!accessToken) return;
+    const token = accessTokenRef.current;
+    if (!token) return;
     setError("");
     try {
-      const data = await gatewayApi.listProjects(accessToken);
+      const data = await gatewayApi.listProjects(token);
       const items = (Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : []).map((p) => ({
         ...p,
         project_id: p.project_id || p.id,
       }));
       setProjects(items);
-      if (items.length > 0) {
-        setSelectedProjectId((prev) => prev || items[0].project_id);
-      }
+      setSelectedProjectId((prev) => {
+        const nextId = resolveSelectedProjectId(items, prev, readStoredProjectId());
+        writeStoredProjectId(nextId);
+        return nextId;
+      });
     } catch (err) {
       setError(err.message || "Failed to load projects");
     }
-  }, [accessToken]);
+  }, []);
 
-  const loadProjectResources = useCallback(async (projectId) => {
-    if (!accessToken || !projectId) return;
-    setLoading(true);
-    setError("");
-    try {
-      const [rData, uData, kData] = await Promise.all([
-        gatewayApi.listRoutes(accessToken, projectId).catch(() => []),
-        gatewayApi.listUpstreams(accessToken, projectId).catch(() => []),
-        gatewayApi.listAPIKeys(accessToken, projectId).catch(() => []),
-      ]);
-      const rList = Array.isArray(rData) ? rData : rData?.routes || rData?.items || [];
-      const uList = Array.isArray(uData) ? uData : uData?.upstreams || uData?.items || [];
-      const kList = Array.isArray(kData) ? kData : kData?.api_keys || kData?.items || [];
-      setRoutes(rList);
-      setUpstreams(uList);
-      setApiKeys(kList);
-      if (rList.length > 0) {
-        selectRoute(rList[0]);
-      } else {
-        setRouteForm({ ...EMPTY_ROUTE, upstream_id: uList[0]?.upstream_id || "" });
+  const loadProjectResources = useCallback(
+    async (projectId, options = "") => {
+      const token = accessTokenRef.current;
+      if (!token || !projectId) return;
+      const normalizedOpts =
+        typeof options === "string" ? { preferredRouteId: options } : options || {};
+      const { preferredRouteId = "", forceSelectRoute = false } = normalizedOpts;
+
+      setLoading(true);
+      setError("");
+      try {
+        const [rData, uData, kData] = await Promise.all([
+          gatewayApi.listRoutes(token, projectId).catch(() => []),
+          gatewayApi.listUpstreams(token, projectId).catch(() => []),
+          gatewayApi.listAPIKeys(token, projectId).catch(() => []),
+        ]);
+        const rList = Array.isArray(rData) ? rData : rData?.routes || rData?.items || [];
+        const uList = Array.isArray(uData) ? uData : uData?.upstreams || uData?.items || [];
+        const kList = Array.isArray(kData) ? kData : kData?.api_keys || kData?.items || [];
+        setRoutes(rList);
+        setUpstreams(uList);
+        setApiKeys(kList);
+
+        if (
+          shouldPreserveDirtyRouteForm({
+            isDirty: routeFormDirtyRef.current,
+            forceSelectRoute,
+            currentRouteId: activeRouteIdRef.current,
+            routes: rList,
+          })
+        ) {
+          return;
+        }
+
+        const targetRoute = resolveSelectedRoute(rList, {
+          preferredRouteId,
+          storedRouteId: readStoredRouteId(projectId),
+        });
+        if (targetRoute) {
+          applySelectedRoute(targetRoute, projectId);
+        } else {
+          routeFormDirtyRef.current = false;
+          activeRouteIdRef.current = "";
+          writeStoredRouteId(projectId, "");
+          setRouteForm({ ...EMPTY_ROUTE, upstream_id: uList[0]?.upstream_id || "" });
+        }
+      } catch (err) {
+        setError(err.message || "Failed to load project configuration");
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setError(err.message || "Failed to load project configuration");
-    } finally {
-      setLoading(false);
-    }
+    },
+    [applySelectedRoute]
+  );
+
+  useEffect(() => {
+    accessTokenRef.current = accessToken;
   }, [accessToken]);
 
   useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
+    if (hasAccessToken) {
+      loadProjects();
+    }
+  }, [hasAccessToken, loadProjects]);
 
-  useEffect(() => {
-    let cancelled = false;
+  function changeSelectedProject(nextProjectId) {
     setCreatedKeySecret("");
     setCopiedKey(false);
-    if (selectedProjectId && !cancelled) {
-      loadProjectResources(selectedProjectId);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedProjectId, loadProjectResources]);
-
-  function selectRoute(r) {
-    setRouteForm({
-      route_id: r.route_id,
-      name: r.name || "",
-      http_method: r.http_method || "GET",
-      path_pattern: r.path_pattern || "/",
-      strip_prefix: r.strip_prefix || "",
-      rewrite_path: r.rewrite_path || "",
-      upstream_id: r.upstream_id || "",
-      rate_enabled: true,
-      requests_per_window: 1000,
-      window_seconds: 60,
-      risk_enabled: Boolean(r.risk_enabled),
-      risk_fail_mode: r.risk_fail_mode || "closed",
-      auth_enabled: (r.auth_mode || "public") !== "public" && (r.auth_mode || "none") !== "none",
-      auth_mode: r.auth_mode && r.auth_mode !== "public" && r.auth_mode !== "none" ? r.auth_mode : "jwt",
-      allowed_roles: Array.isArray(r.allowed_roles) ? r.allowed_roles : [],
-    });
+    writeStoredProjectId(nextProjectId);
+    setSelectedProjectId(nextProjectId);
   }
+
+  useEffect(() => {
+    if (hasAccessToken && selectedProjectId) {
+      writeStoredProjectId(selectedProjectId);
+      routeFormDirtyRef.current = false;
+      loadProjectResources(selectedProjectId, { forceSelectRoute: true });
+    }
+  }, [hasAccessToken, selectedProjectId, loadProjectResources]);
 
   async function handleCreateProject(e) {
     e.preventDefault();
@@ -165,7 +210,7 @@ export default function Dashboard() {
       const rawCreated = await gatewayApi.createProject(accessToken, newProject);
       const created = { ...rawCreated, project_id: rawCreated.project_id || rawCreated.id };
       setProjects((prev) => [created, ...prev]);
-      setSelectedProjectId(created.project_id);
+      changeSelectedProject(created.project_id);
       setNewProject({ name: "", description: "" });
       setShowCreateProject(false);
       setNotice(`Project "${created.name}" created.`);
@@ -176,43 +221,27 @@ export default function Dashboard() {
 
   async function handleSaveRoute(e) {
     e.preventDefault();
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || savingRouteRef.current) return;
     setError("");
     setNotice("");
-    const payload = {
-      name: routeForm.name || `${routeForm.http_method} ${routeForm.path_pattern}`,
-      http_method: routeForm.http_method,
-      path_pattern: routeForm.path_pattern,
-      strip_prefix: routeForm.strip_prefix,
-      rewrite_path: routeForm.rewrite_path,
-      upstream_id: routeForm.upstream_id,
-      auth_mode: routeForm.auth_enabled ? routeForm.auth_mode : "public",
-      allowed_roles: routeForm.auth_enabled ? routeForm.allowed_roles : [],
-      risk_enabled: routeForm.risk_enabled,
-      risk_fail_mode: routeForm.risk_fail_mode,
-      is_active: true,
-    };
+    setSavingRoute(true);
 
     try {
-      let saved;
-      if (routeForm.route_id) {
-        saved = await gatewayApi.updateRoute(accessToken, selectedProjectId, routeForm.route_id, payload);
-      } else {
-        saved = await gatewayApi.createRoute(accessToken, selectedProjectId, payload);
+      const result = await saveRouteAndRateLimit({
+        api: gatewayApi,
+        accessToken: accessTokenRef.current || accessToken,
+        projectId: selectedProjectId,
+        routeForm,
+        savingRef: savingRouteRef,
+        reloadResources: loadProjectResources,
+      });
+      if (result.status === "success") {
+        setNotice(result.message);
+      } else if (result.status === "partial_error" || result.status === "error") {
+        setError(result.message);
       }
-      if (saved?.route_id) {
-        await gatewayApi.upsertRateLimit(accessToken, selectedProjectId, saved.route_id, {
-          enabled: routeForm.rate_enabled,
-          requests_per_window: Number(routeForm.requests_per_window) || 100,
-          window_seconds: Number(routeForm.window_seconds) || 60,
-          key_strategy: "ip",
-          failure_mode: "open",
-        });
-      }
-      await loadProjectResources(selectedProjectId);
-      setNotice("Route and middleware configuration saved.");
-    } catch (err) {
-      setError(err.message || "Failed to save route");
+    } finally {
+      setSavingRoute(false);
     }
   }
 
@@ -307,7 +336,15 @@ export default function Dashboard() {
     if (!window.confirm("Delete this route?")) return;
     try {
       await gatewayApi.deleteRoute(accessToken, selectedProjectId, routeId);
-      await loadProjectResources(selectedProjectId);
+      const deletingActiveRoute = activeRouteIdRef.current === routeId;
+      if (deletingActiveRoute) {
+        routeFormDirtyRef.current = false;
+        activeRouteIdRef.current = "";
+        writeStoredRouteId(selectedProjectId, "");
+      }
+      await loadProjectResources(selectedProjectId, {
+        forceSelectRoute: deletingActiveRoute,
+      });
       setNotice("Route deleted.");
     } catch (err) {
       setError(err.message || "Failed to delete route");
@@ -321,7 +358,10 @@ export default function Dashboard() {
     }
     try {
       await gatewayApi.deleteProject(accessToken, selectedProjectId);
-      setSelectedProjectId("");
+      writeStoredRouteId(selectedProjectId, "");
+      routeFormDirtyRef.current = false;
+      activeRouteIdRef.current = "";
+      changeSelectedProject("");
       await loadProjects();
       setNotice("Project deleted.");
     } catch (err) {
@@ -334,7 +374,7 @@ export default function Dashboard() {
       e.preventDefault();
       const val = roleInput.trim().replace(/,$/, "");
       if (val && !routeForm.allowed_roles.includes(val)) {
-        setRouteForm((prev) => ({ ...prev, allowed_roles: [...prev.allowed_roles, val] }));
+        updateRouteForm((prev) => ({ ...prev, allowed_roles: [...prev.allowed_roles, val] }));
       }
       setRoleInput("");
     }
@@ -377,7 +417,14 @@ export default function Dashboard() {
               <div className="gw-user-role">Developer</div>
             </div>
           </div>
-          <button type="button" className="gw-btn-secondary" onClick={logout}>
+          <button
+            type="button"
+            className="gw-btn-secondary"
+            onClick={() => {
+              clearStoredSelection();
+              logout();
+            }}
+          >
             Logout
           </button>
         </div>
@@ -474,7 +521,7 @@ export default function Dashboard() {
                     key={p.project_id}
                     type="button"
                     className={`gw-project-item ${p.project_id === selectedProjectId ? "active" : ""}`}
-                    onClick={() => setSelectedProjectId(p.project_id)}
+                    onClick={() => changeSelectedProject(p.project_id)}
                   >
                     <div className="gw-project-top">
                       <span className="gw-project-name">
@@ -546,9 +593,13 @@ export default function Dashboard() {
                           type="button"
                           className="gw-btn-primary"
                           style={{ padding: "5px 10px", fontSize: 12 }}
-                          onClick={() =>
-                            setRouteForm({ ...EMPTY_ROUTE, upstream_id: upstreams[0]?.upstream_id || "" })
-                          }
+                          onClick={() => {
+                            routeFormDirtyRef.current = false;
+                            activeRouteIdRef.current = "";
+                            setError("");
+                            setNotice("");
+                            setRouteForm({ ...EMPTY_ROUTE, upstream_id: upstreams[0]?.upstream_id || "" });
+                          }}
                         >
                           + Add Route
                         </button>
@@ -584,7 +635,7 @@ export default function Dashboard() {
                           <select
                             className="gw-select"
                             value={routeForm.http_method}
-                            onChange={(e) => setRouteForm((p) => ({ ...p, http_method: e.target.value }))}
+                            onChange={(e) => updateRouteForm((p) => ({ ...p, http_method: e.target.value }))}
                           >
                             {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
                               <option key={m} value={m}>{m}</option>
@@ -601,7 +652,7 @@ export default function Dashboard() {
                           <input
                             className="gw-input"
                             value={routeForm.path_pattern}
-                            onChange={(e) => setRouteForm((p) => ({ ...p, path_pattern: e.target.value }))}
+                            onChange={(e) => updateRouteForm((p) => ({ ...p, path_pattern: e.target.value }))}
                             placeholder="/orders/*"
                             required
                           />
@@ -616,7 +667,7 @@ export default function Dashboard() {
                           <input
                             className="gw-input"
                             value={routeForm.strip_prefix}
-                            onChange={(e) => setRouteForm((p) => ({ ...p, strip_prefix: e.target.value }))}
+                            onChange={(e) => updateRouteForm((p) => ({ ...p, strip_prefix: e.target.value }))}
                             placeholder="/payments"
                           />
                         </div>
@@ -630,7 +681,7 @@ export default function Dashboard() {
                           <input
                             className="gw-input"
                             value={routeForm.rewrite_path}
-                            onChange={(e) => setRouteForm((p) => ({ ...p, rewrite_path: e.target.value }))}
+                            onChange={(e) => updateRouteForm((p) => ({ ...p, rewrite_path: e.target.value }))}
                             placeholder="e.g. /v2/process"
                           />
                         </div>
@@ -646,7 +697,7 @@ export default function Dashboard() {
                         <select
                           className="gw-select"
                           value={routeForm.upstream_id}
-                          onChange={(e) => setRouteForm((p) => ({ ...p, upstream_id: e.target.value }))}
+                          onChange={(e) => updateRouteForm((p) => ({ ...p, upstream_id: e.target.value }))}
                           required
                         >
                           <option value="">Select upstream...</option>
@@ -664,7 +715,7 @@ export default function Dashboard() {
                             <input
                               type="checkbox"
                               checked={routeForm.rate_enabled}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, rate_enabled: e.target.checked }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, rate_enabled: e.target.checked }))}
                             />
                             <span className="gw-slider" />
                           </label>
@@ -680,14 +731,14 @@ export default function Dashboard() {
                               className="gw-input"
                               style={{ width: 90 }}
                               value={routeForm.requests_per_window}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, requests_per_window: e.target.value }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, requests_per_window: e.target.value }))}
                             />
                             <input
                               type="number"
                               className="gw-input"
                               style={{ width: 75 }}
                               value={routeForm.window_seconds}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, window_seconds: e.target.value }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, window_seconds: e.target.value }))}
                             />
                           </div>
                         )}
@@ -699,7 +750,7 @@ export default function Dashboard() {
                             <input
                               type="checkbox"
                               checked={routeForm.risk_enabled}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, risk_enabled: e.target.checked }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, risk_enabled: e.target.checked }))}
                             />
                             <span className="gw-slider" />
                           </label>
@@ -713,7 +764,7 @@ export default function Dashboard() {
                             className="gw-select"
                             style={{ width: 120 }}
                             value={routeForm.risk_fail_mode}
-                            onChange={(e) => setRouteForm((p) => ({ ...p, risk_fail_mode: e.target.value }))}
+                            onChange={(e) => updateRouteForm((p) => ({ ...p, risk_fail_mode: e.target.value }))}
                           >
                             <option value="closed">Closed</option>
                             <option value="open">Open</option>
@@ -727,7 +778,7 @@ export default function Dashboard() {
                             <input
                               type="checkbox"
                               checked={routeForm.auth_enabled}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, auth_enabled: e.target.checked }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, auth_enabled: e.target.checked }))}
                             />
                             <span className="gw-slider" />
                           </label>
@@ -742,7 +793,7 @@ export default function Dashboard() {
                               className="gw-select"
                               style={{ width: 150 }}
                               value={routeForm.auth_mode}
-                              onChange={(e) => setRouteForm((p) => ({ ...p, auth_mode: e.target.value }))}
+                              onChange={(e) => updateRouteForm((p) => ({ ...p, auth_mode: e.target.value }))}
                             >
                               <option value="jwt">JWT</option>
                               <option value="api_key">API Key</option>
@@ -754,7 +805,7 @@ export default function Dashboard() {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      setRouteForm((p) => ({
+                                      updateRouteForm((p) => ({
                                         ...p,
                                         allowed_roles: p.allowed_roles.filter((x) => x !== role),
                                       }))
@@ -778,8 +829,8 @@ export default function Dashboard() {
                       </div>
 
                       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 14 }}>
-                        <button type="submit" className="gw-btn-primary">
-                          Save Changes
+                        <button type="submit" className="gw-btn-primary" disabled={savingRoute}>
+                          {savingRoute ? "Saving..." : "Save Changes"}
                         </button>
                       </div>
                     </form>
