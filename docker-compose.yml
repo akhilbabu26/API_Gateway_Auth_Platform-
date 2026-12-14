@@ -200,7 +200,7 @@ services:
       CONTROL_SERVICE_AUTH_SECRET: ${CONTROL_SERVICE_AUTH_SECRET:-dev-risk-service-auth-secret-32c}
       GATEWAY_CONTROL_TIMEOUT: ${GATEWAY_CONTROL_TIMEOUT:-500ms}
     ports:
-      - "${GATEWAY_PORT:-8080}:${GATEWAY_PORT:-8080}"
+      - "8090:${GATEWAY_PORT:-8080}"
     healthcheck:
       test: ["CMD", "/app/gateway-server", "-healthcheck"]
       interval: 10s

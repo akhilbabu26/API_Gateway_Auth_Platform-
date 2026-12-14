@@ -21,17 +21,19 @@ import (
 )
 
 type stubRepo struct {
-	upstreams map[uuid.UUID]model.Upstream
-	routes    map[uuid.UUID]model.Route
-	versions  map[uuid.UUID][]model.RouteVersion
-	audits    []model.RouteAuditLog
+	upstreams  map[uuid.UUID]model.Upstream
+	routes     map[uuid.UUID]model.Route
+	rateLimits map[uuid.UUID]model.RouteRateLimit
+	versions   map[uuid.UUID][]model.RouteVersion
+	audits     []model.RouteAuditLog
 }
 
 func newStubRepo() *stubRepo {
 	return &stubRepo{
-		upstreams: make(map[uuid.UUID]model.Upstream),
-		routes:    make(map[uuid.UUID]model.Route),
-		versions:  make(map[uuid.UUID][]model.RouteVersion),
+		upstreams:  make(map[uuid.UUID]model.Upstream),
+		routes:     make(map[uuid.UUID]model.Route),
+		rateLimits: make(map[uuid.UUID]model.RouteRateLimit),
+		versions:   make(map[uuid.UUID][]model.RouteVersion),
 	}
 }
 
@@ -79,13 +81,25 @@ func (s *stubRepo) ListRoutes(_ context.Context, tenantID uuid.UUID) ([]model.Ro
 	var out []model.Route
 	for _, rt := range s.routes {
 		if rt.TenantID == tenantID {
+			if rl, exists := s.rateLimits[rt.RouteID]; exists {
+				rlCopy := rl
+				rt.RateLimit = &rlCopy
+			}
 			out = append(out, rt)
 		}
 	}
 	return out, nil
 }
-func (s *stubRepo) UpdateRoute(_ context.Context, _, _, _ uuid.UUID, _ model.Route) (*model.Route, error) {
-	return nil, platformerrs.ErrNotFound
+func (s *stubRepo) UpdateRoute(_ context.Context, tenantID, _ uuid.UUID, routeID uuid.UUID, rt model.Route) (*model.Route, error) {
+	cur, ok := s.routes[routeID]
+	if !ok || cur.TenantID != tenantID {
+		return nil, platformerrs.ErrNotFound
+	}
+	rt.RouteID = routeID
+	rt.TenantID = tenantID
+	rt.ActiveVersion = cur.ActiveVersion + 1
+	s.routes[routeID] = rt
+	return &rt, nil
 }
 func (s *stubRepo) SetRouteRisk(_ context.Context, tenantID, _ uuid.UUID, routeID uuid.UUID, enabled bool, failMode string) (*model.Route, error) {
 	cur, ok := s.routes[routeID]
@@ -105,6 +119,7 @@ func (s *stubRepo) DeleteRoute(_ context.Context, _, _, _ uuid.UUID) error { ret
 func (s *stubRepo) UpsertRouteRateLimit(_ context.Context, tenantID, _ uuid.UUID, routeID uuid.UUID, rl model.RouteRateLimit) (*model.RouteRateLimit, error) {
 	rl.RouteID = routeID
 	rl.TenantID = tenantID
+	s.rateLimits[routeID] = rl
 	return &rl, nil
 }
 func (s *stubRepo) ListRouteVersions(_ context.Context, tenantID, routeID uuid.UUID) ([]model.RouteVersion, error) {
@@ -214,5 +229,100 @@ func TestControlAPIEndpoints(t *testing.T) {
 	badCode, _, _ := mustCtrlTest(t, app, badReq)
 	if badCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 on unknown JSON field, got %d", badCode)
+	}
+
+	// 5. Rate-limit persistence returned on GET /v1/routes (OFF -> ON custom -> OFF)
+	listRoutes := func() []model.Route {
+		req := httptest.NewRequest(http.MethodGet, "/v1/routes", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		code, _, body := mustCtrlTest(t, app, req)
+		if code != http.StatusOK {
+			t.Fatalf("expected 200 on GET /v1/routes, got %d: %s", code, string(body))
+		}
+		var resp struct {
+			Routes []model.Route `json:"routes"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("unmarshal routes: %v", err)
+		}
+		return resp.Routes
+	}
+
+	// Initially no rate-limit record exists -> RateLimit is nil
+	if routes := listRoutes(); len(routes) != 1 || routes[0].RateLimit != nil {
+		t.Fatalf("expected 1 route with nil RateLimit initially, got %+v", routes)
+	}
+
+	// Save with Rate Limiting OFF
+	rlOffReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String()+"/rate-limit", bytes.NewReader([]byte(`{"enabled":false,"requests_per_window":1000,"window_seconds":60,"key_strategy":"ip","failure_mode":"open"}`)))
+	rlOffReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, rlOffReq); code != http.StatusOK {
+		t.Fatalf("expected 200 saving disabled rate limit, got %d: %s", code, string(body))
+	}
+	routesAfterOff := listRoutes()
+	if routesAfterOff[0].RateLimit == nil || routesAfterOff[0].RateLimit.Enabled {
+		t.Fatalf("expected RateLimit.Enabled=false, got %+v", routesAfterOff[0].RateLimit)
+	}
+
+	// Switch Rate Limiting ON with custom limits (25 req / 30s, user, closed)
+	rlOnReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String()+"/rate-limit", bytes.NewReader([]byte(`{"enabled":true,"requests_per_window":25,"window_seconds":30,"key_strategy":"user","failure_mode":"closed"}`)))
+	rlOnReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, rlOnReq); code != http.StatusOK {
+		t.Fatalf("expected 200 saving enabled rate limit, got %d: %s", code, string(body))
+	}
+	routesAfterOn := listRoutes()
+	gotRL := routesAfterOn[0].RateLimit
+	if gotRL == nil || !gotRL.Enabled || gotRL.RequestsPerWindow != 25 || gotRL.WindowSeconds != 30 || gotRL.KeyStrategy != "user" || gotRL.FailureMode != "closed" {
+		t.Fatalf("expected persisted custom rate limit, got %+v", gotRL)
+	}
+
+	// Switch ON -> OFF and verify GET /v1/routes reflects Enabled=false while preserving custom limits
+	rlBackOffReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String()+"/rate-limit", bytes.NewReader([]byte(`{"enabled":false,"requests_per_window":25,"window_seconds":30,"key_strategy":"user","failure_mode":"closed"}`)))
+	rlBackOffReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, rlBackOffReq); code != http.StatusOK {
+		t.Fatalf("expected 200 disabling rate limit, got %d: %s", code, string(body))
+	}
+	routesAfterToggleOff := listRoutes()
+	gotRL2 := routesAfterToggleOff[0].RateLimit
+	if gotRL2 == nil || gotRL2.Enabled || gotRL2.RequestsPerWindow != 25 || gotRL2.WindowSeconds != 30 {
+		t.Fatalf("expected RateLimit.Enabled=false with 25/30 preserved, got %+v", gotRL2)
+	}
+
+	// 6. Regression: combined PUT /v1/routes/:id (RiskGuard ON, Auth OFF) + PUT /v1/routes/:id/rate-limit (Rate Limiting OFF)
+	rlReEnableReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String()+"/rate-limit", bytes.NewReader([]byte(`{"enabled":true,"requests_per_window":25,"window_seconds":30,"key_strategy":"ip","failure_mode":"open"}`)))
+	rlReEnableReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, rlReEnableReq); code != http.StatusOK {
+		t.Fatalf("expected 200 re-enabling rate limit, got %d: %s", code, string(body))
+	}
+
+	updRouteBody := `{"name":"GET /test/*","http_method":"GET","path_pattern":"/test/*","strip_prefix":"/test","rewrite_path":"","upstream_id":"` + up.UpstreamID.String() + `","auth_mode":"public","allowed_roles":[],"risk_enabled":true,"risk_fail_mode":"closed","is_active":true}`
+	updRouteReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String(), bytes.NewReader([]byte(updRouteBody)))
+	updRouteReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, updRouteReq); code != http.StatusOK {
+		t.Fatalf("expected 200 updating route via PUT, got %d: %s", code, string(body))
+	}
+
+	rlDisableComboReq := httptest.NewRequest(http.MethodPut, "/v1/routes/"+rt.RouteID.String()+"/rate-limit", bytes.NewReader([]byte(`{"enabled":false,"requests_per_window":25,"window_seconds":30,"key_strategy":"ip","failure_mode":"open"}`)))
+	rlDisableComboReq.Header.Set("Authorization", "Bearer "+tok)
+	if code, _, body := mustCtrlTest(t, app, rlDisableComboReq); code != http.StatusOK {
+		t.Fatalf("expected 200 disabling rate limit in combo, got %d: %s", code, string(body))
+	}
+
+	comboRoutes := listRoutes()
+	if len(comboRoutes) != 1 {
+		t.Fatalf("expected 1 route, got %d", len(comboRoutes))
+	}
+	gotCombo := comboRoutes[0]
+	if !gotCombo.RiskEnabled || gotCombo.RiskFailMode != "closed" {
+		t.Fatalf("expected RiskEnabled=true & closed after save/reload, got %+v", gotCombo)
+	}
+	if gotCombo.AuthMode != "public" {
+		t.Fatalf("expected AuthMode=public (Authentication OFF), got %q", gotCombo.AuthMode)
+	}
+	if gotCombo.RateLimit == nil || gotCombo.RateLimit.Enabled {
+		t.Fatalf("expected RateLimit.Enabled=false (Rate Limiting OFF), got %+v", gotCombo.RateLimit)
+	}
+	if gotCombo.RateLimit.RequestsPerWindow != 25 || gotCombo.RateLimit.WindowSeconds != 30 {
+		t.Fatalf("expected custom 25/30 preserved when disabled, got %+v", gotCombo.RateLimit)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,5 +83,52 @@ func TestServer_WithRiskEvaluator(t *testing.T) {
 
 	if rec2.Code != http.StatusForbidden || upstreamHits.Load() != 1 {
 		t.Fatalf("expected 403 and no new upstream hit, got %d (hits=%d)", rec2.Code, upstreamHits.Load())
+	}
+
+	// 3. Developer registration via Gateway from Vite origin (http://localhost:5173) works WITHOUT X-Tenant-ID
+	preReq := httptest.NewRequest(http.MethodOptions, "/auth/register", nil)
+	preReq.Header.Set("Origin", "http://localhost:5173")
+	preReq.Header.Set("Access-Control-Request-Method", "POST")
+	preReq.Header.Set("Access-Control-Request-Headers", "content-type")
+	preRec := doRouterTest(t, srvAllow.Router(), preReq)
+	if preRec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for CORS preflight, got %d", preRec.Code)
+	}
+	if got := preRec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("expected Access-Control-Allow-Origin http://localhost:5173, got %q", got)
+	}
+
+	var regHits atomic.Int32
+	regUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		regHits.Add(1)
+		if r.URL.Path != "/auth/register" {
+			t.Errorf("expected path /auth/register, got %q", r.URL.Path)
+		}
+		if r.Header.Get("X-Tenant-ID") != "" {
+			t.Errorf("expected no X-Tenant-ID header, got %q", r.Header.Get("X-Tenant-ID"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"message":"verification code sent to your email"}`))
+	}))
+	defer regUpstream.Close()
+
+	cfgReg := *cfg
+	cfgReg.AuthServiceURL = regUpstream.URL
+	srvReg, err := NewServer(&cfgReg, WithRiskEvaluator(&stubRiskEval{action: "ALLOW", tier: "LOW"}))
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	regReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"name":"Dev User","email":"dev@example.com","password":"Str0ngPass123!"}`))
+	regReq.Header.Set("Origin", "http://localhost:5173")
+	regReq.Header.Set("Content-Type", "application/json")
+	regRec := doRouterTest(t, srvReg.Router(), regReq)
+
+	if regRec.Code != http.StatusCreated || regHits.Load() != 1 {
+		t.Fatalf("expected 201 and 1 upstream hit for /auth/register without X-Tenant-ID, got %d (hits=%d, body=%s)", regRec.Code, regHits.Load(), regRec.Body.String())
+	}
+	if got := regRec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("expected Access-Control-Allow-Origin http://localhost:5173 on POST response, got %q", got)
 	}
 }

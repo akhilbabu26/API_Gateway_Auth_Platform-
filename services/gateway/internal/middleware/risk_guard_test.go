@@ -149,4 +149,45 @@ func TestRiskGuard_EnforcementAndResilience(t *testing.T) {
 			t.Fatalf("expected fail-open 200 with X-Risk-Bypassed=true, got %d", resp.StatusCode)
 		}
 	})
+
+	t.Run("Missing X-Tenant-ID passes through for user-level auth without blocking", func(t *testing.T) {
+		var upstreamCalled atomic.Bool
+		app := fiber.New()
+		app.Post("/auth/register", RiskGuard(&stubRiskEvaluator{action: "BLOCK", tier: "HIGH"}, cfg), func(c *fiber.Ctx) error {
+			upstreamCalled.Store(true)
+			return c.SendStatus(fiber.StatusCreated)
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/register", nil)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusCreated || !upstreamCalled.Load() {
+			t.Fatalf("expected 201 and upstream call without X-Tenant-ID, got %d (called=%v)", resp.StatusCode, upstreamCalled.Load())
+		}
+	})
+
+	t.Run("Malformed non-empty X-Tenant-ID returns 400 INVALID_TENANT_ID", func(t *testing.T) {
+		var upstreamCalled atomic.Bool
+		app := fiber.New()
+		app.Post("/auth/register", RiskGuard(&stubRiskEvaluator{action: "ALLOW", tier: "LOW"}, cfg), func(c *fiber.Ctx) error {
+			upstreamCalled.Store(true)
+			return c.SendStatus(fiber.StatusCreated)
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/register", nil)
+		req.Header.Set("X-Tenant-ID", "not-a-uuid")
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest || upstreamCalled.Load() {
+			t.Fatalf("expected 400 without upstream call, got %d", resp.StatusCode)
+		}
+	})
 }

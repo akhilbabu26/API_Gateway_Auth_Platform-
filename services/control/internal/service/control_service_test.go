@@ -135,6 +135,10 @@ func (m *memControlRepo) ListRoutes(_ context.Context, tenantID uuid.UUID) ([]mo
 	var out []model.Route
 	for _, rt := range m.routes {
 		if rt.TenantID == tenantID {
+			if rl, ok := m.rateLimits[rt.RouteID]; ok {
+				rlCopy := rl
+				rt.RateLimit = &rlCopy
+			}
 			out = append(out, rt)
 		}
 	}
