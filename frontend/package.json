@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/utils/routeMiddlewareState.test.js"
+    "test": "node --test src/utils/routeMiddlewareState.test.js src/utils/adminAuth.test.js"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -873,6 +876,165 @@ func TestSeedConfigMissingCredentialsHandledSafely(t *testing.T) {
 		t.Fatal("expected error for weak seed password < 8 chars")
 	}
 }
+
+type seedTestState struct {
+	mu           sync.Mutex
+	adminRoleID  string
+	usersByEmail map[string]struct {
+		id           string
+		name         string
+		passwordHash string
+	}
+	userRoles   map[string][]string
+	insertCount int
+}
+
+type seedMockDriver struct{ state *seedTestState }
+type seedMockConn struct{ state *seedTestState }
+type seedMockTx struct{}
+type seedMockRows struct {
+	cols []string
+	rows [][]driver.Value
+	idx  int
+}
+
+func (d *seedMockDriver) Open(_ string) (driver.Conn, error) { return &seedMockConn{state: d.state}, nil }
+func (c *seedMockConn) Prepare(_ string) (driver.Stmt, error) {
+	return nil, fmt.Errorf("unused")
+}
+func (c *seedMockConn) Close() error              { return nil }
+func (c *seedMockConn) Begin() (driver.Tx, error) { return &seedMockTx{}, nil }
+func (t *seedMockTx) Commit() error               { return nil }
+func (t *seedMockTx) Rollback() error             { return nil }
+func (r *seedMockRows) Columns() []string         { return r.cols }
+func (r *seedMockRows) Close() error              { return nil }
+func (r *seedMockRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+func (c *seedMockConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+
+	switch {
+	case strings.Contains(query, "FROM roles"):
+		if strings.EqualFold(fmt.Sprint(args[0].Value), "admin") {
+			return &seedMockRows{cols: []string{"role_id"}, rows: [][]driver.Value{{c.state.adminRoleID}}}, nil
+		}
+		return &seedMockRows{cols: []string{"role_id"}}, nil
+	case strings.Contains(query, "FROM users"):
+		email := strings.ToLower(fmt.Sprint(args[0].Value))
+		if u, ok := c.state.usersByEmail[email]; ok {
+			return &seedMockRows{cols: []string{"user_id"}, rows: [][]driver.Value{{u.id}}}, nil
+		}
+		return &seedMockRows{cols: []string{"user_id"}}, nil
+	case strings.Contains(query, "INSERT INTO users"):
+		uid := uuid.NewString()
+		name := fmt.Sprint(args[0].Value)
+		email := strings.ToLower(fmt.Sprint(args[1].Value))
+		hash := fmt.Sprint(args[2].Value)
+		c.state.usersByEmail[email] = struct {
+			id           string
+			name         string
+			passwordHash string
+		}{id: uid, name: name, passwordHash: hash}
+		c.state.insertCount++
+		return &seedMockRows{cols: []string{"user_id"}, rows: [][]driver.Value{{uid}}}, nil
+	default:
+		return nil, fmt.Errorf("unexpected query: %s", query)
+	}
+}
+
+func (c *seedMockConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	if strings.Contains(query, "INSERT INTO user_roles") {
+		uid := fmt.Sprint(args[0].Value)
+		rid := fmt.Sprint(args[1].Value)
+		c.state.userRoles[uid] = append(c.state.userRoles[uid], rid)
+		return driver.RowsAffected(1), nil
+	}
+	return nil, fmt.Errorf("unexpected exec: %s", query)
+}
+
+func TestSeedAccounts_SeedsAdminIdempotentlyWithoutExposingCredentials(t *testing.T) {
+	state := &seedTestState{
+		adminRoleID: "00000000-0000-0000-0000-000000000001",
+		usersByEmail: make(map[string]struct {
+			id           string
+			name         string
+			passwordHash string
+		}),
+		userRoles: make(map[string][]string),
+	}
+	db := sql.OpenDB(&seedMockConnector{drv: &seedMockDriver{state: state}})
+	defer db.Close()
+
+	adminEmail := "platform-admin@example.com"
+	adminPass := "StrongAdminPass123!"
+	t.Setenv("ADMIN_NAME", "Platform Admin")
+	t.Setenv("ADMIN_EMAIL", adminEmail)
+	t.Setenv("ADMIN_PASSWORD", adminPass)
+	t.Setenv("DEFAULT_USER_EMAIL", "")
+	t.Setenv("DEFAULT_USER_PASSWORD", "")
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	cfg := SeedConfigFromEnv()
+	if err := SeedAccounts(context.Background(), db, cfg); err != nil {
+		t.Fatalf("first SeedAccounts failed: %v", err)
+	}
+	if state.insertCount != 1 {
+		t.Fatalf("expected 1 inserted admin user, got %d", state.insertCount)
+	}
+	seeded, ok := state.usersByEmail[adminEmail]
+	if !ok {
+		t.Fatalf("expected admin account to be seeded")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(seeded.passwordHash), []byte(adminPass)); err != nil {
+		t.Fatalf("expected valid bcrypt hash for admin password: %v", err)
+	}
+	if roles := state.userRoles[seeded.id]; len(roles) != 1 || roles[0] != state.adminRoleID {
+		t.Fatalf("expected global admin role assigned, got %v", roles)
+	}
+
+	// Second run (restart) must be idempotent and not insert duplicates
+	if err := SeedAccounts(context.Background(), db, cfg); err != nil {
+		t.Fatalf("second SeedAccounts failed: %v", err)
+	}
+	if state.insertCount != 1 {
+		t.Fatalf("expected idempotent seeding (still 1 user), got %d", state.insertCount)
+	}
+
+	logs := logBuf.String()
+	if strings.Contains(logs, adminPass) || strings.Contains(logs, adminEmail) {
+		t.Fatalf("sensitive admin credentials appeared in logs")
+	}
+	if !strings.Contains(logs, "created admin account") || !strings.Contains(logs, "verified existing admin account") {
+		t.Fatalf("expected clear admin seed confirmation logs, got:\n%s", logs)
+	}
+	if !strings.Contains(logs, "skipping default user account seeding (DEFAULT_USER_EMAIL/DEFAULT_USER_PASSWORD not set)") {
+		t.Fatalf("expected clear default-user skip log, got:\n%s", logs)
+	}
+}
+
+type seedMockConnector struct {
+	drv driver.Driver
+}
+
+func (c *seedMockConnector) Connect(_ context.Context) (driver.Conn, error) {
+	return c.drv.Open("")
+}
+
+func (c *seedMockConnector) Driver() driver.Driver { return c.drv }
 
 func TestEmailVerificationAndResendFlows(t *testing.T) {
 	app, repo, _, otpMgr, mailer := setupTestAuthAppWithOTP(15*time.Minute, 7*24*time.Hour)

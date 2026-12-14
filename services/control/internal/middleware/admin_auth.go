@@ -58,6 +58,70 @@ func isRoleAllowedForMethod(role, method string) bool {
 	}
 }
 
+// GlobalRoleReader verifies whether a user is active and holds a global platform role.
+type GlobalRoleReader interface {
+	HasGlobalRole(ctx context.Context, userID uuid.UUID, roleName string) (bool, error)
+}
+
+// PostgresGlobalRoleReader checks active user status and global roles in PostgreSQL.
+type PostgresGlobalRoleReader struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresGlobalRoleReader creates a PostgresGlobalRoleReader.
+func NewPostgresGlobalRoleReader(pool *pgxpool.Pool) *PostgresGlobalRoleReader {
+	return &PostgresGlobalRoleReader{pool: pool}
+}
+
+func (r *PostgresGlobalRoleReader) HasGlobalRole(ctx context.Context, userID uuid.UUID, roleName string) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM users u
+			JOIN user_roles ur ON ur.user_id = u.user_id
+			JOIN roles ro ON ro.role_id = ur.role_id
+			WHERE u.user_id = $1
+			  AND u.status = 'ACTIVE'
+			  AND ro.tenant_id IS NULL
+			  AND LOWER(ro.name) = LOWER($2)
+		)`, userID, roleName,
+	).Scan(&exists)
+	return exists, err
+}
+
+func validateBearerClaims(c *fiber.Ctx, tm *jwt.TokenManager, expectedIssuer string) (*jwt.Claims, error) {
+	parts := strings.Fields(strings.TrimSpace(c.Get("Authorization")))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return nil, writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed bearer token")
+	}
+
+	claims, err := tm.ValidateAccessToken(parts[1])
+	if err != nil {
+		if errors.Is(err, jwt.ErrExpiredToken) {
+			return nil, writeJSONError(c, fiber.StatusUnauthorized, "TOKEN_EXPIRED", "access token has expired")
+		}
+		return nil, writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid access token")
+	}
+
+	if expectedIssuer != "" && claims.Issuer != expectedIssuer {
+		return nil, writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid token issuer")
+	}
+	if claims.UserID == uuid.Nil {
+		return nil, writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing user identity in token")
+	}
+	return claims, nil
+}
+
+func hasRole(roles []string, target string) bool {
+	for _, r := range roles {
+		if strings.EqualFold(strings.TrimSpace(r), target) {
+			return true
+		}
+	}
+	return false
+}
+
 // AdminAuth validates user-level Bearer JWTs, resolves the target project from X-Project-ID / X-Tenant-ID,
 // and enforces project membership and role permissions.
 func AdminAuth(tm *jwt.TokenManager, expectedIssuer string, membershipReader ...ProjectMembershipReader) fiber.Handler {
@@ -67,24 +131,9 @@ func AdminAuth(tm *jwt.TokenManager, expectedIssuer string, membershipReader ...
 	}
 
 	return func(c *fiber.Ctx) error {
-		parts := strings.Fields(strings.TrimSpace(c.Get("Authorization")))
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing or malformed bearer token")
-		}
-
-		claims, err := tm.ValidateAccessToken(parts[1])
-		if err != nil {
-			if errors.Is(err, jwt.ErrExpiredToken) {
-				return writeJSONError(c, fiber.StatusUnauthorized, "TOKEN_EXPIRED", "access token has expired")
-			}
-			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid access token")
-		}
-
-		if expectedIssuer != "" && claims.Issuer != expectedIssuer {
-			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "invalid token issuer")
-		}
-		if claims.UserID == uuid.Nil {
-			return writeJSONError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "missing user identity in token")
+		claims, err := validateBearerClaims(c, tm, expectedIssuer)
+		if claims == nil {
+			return err
 		}
 
 		rawProjectID := strings.TrimSpace(c.Get("X-Project-ID"))
@@ -116,6 +165,40 @@ func AdminAuth(tm *jwt.TokenManager, expectedIssuer string, membershipReader ...
 		}
 
 		c.Locals(tenantIDLocalKey, projectID)
+		c.Locals(userIDLocalKey, claims.UserID)
+		return c.Next()
+	}
+}
+
+// SuperAdminAuth enforces Platform Super Admin authorization using global role "admin".
+// Ordinary users receive HTTP 403 Forbidden. When a GlobalRoleReader is configured, active status
+// and global admin role assignment are re-verified in PostgreSQL.
+func SuperAdminAuth(tm *jwt.TokenManager, expectedIssuer string, roleReader ...GlobalRoleReader) fiber.Handler {
+	var reader GlobalRoleReader
+	if len(roleReader) > 0 {
+		reader = roleReader[0]
+	}
+
+	return func(c *fiber.Ctx) error {
+		claims, err := validateBearerClaims(c, tm, expectedIssuer)
+		if claims == nil {
+			return err
+		}
+
+		if !hasRole(claims.Roles, "admin") {
+			return writeJSONError(c, fiber.StatusForbidden, "FORBIDDEN", "platform super admin privileges required")
+		}
+
+		if reader != nil {
+			ok, rerr := reader.HasGlobalRole(c.UserContext(), claims.UserID, "admin")
+			if rerr != nil {
+				return writeJSONError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "failed to verify platform admin privileges")
+			}
+			if !ok {
+				return writeJSONError(c, fiber.StatusForbidden, "FORBIDDEN", "platform super admin privileges required")
+			}
+		}
+
 		c.Locals(userIDLocalKey, claims.UserID)
 		return c.Next()
 	}

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
+import { decodeJwtClaims } from "../utils/jwt";
+import { getDefaultLandingRoute } from "../utils/adminAuth";
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -51,12 +53,17 @@ function Login() {
     try {
       setLoading(true);
 
-      await login({
+      const tokens = await login({
         email: trimmedEmail,
         password: formData.password,
       });
 
-      navigate("/dashboard", { replace: true });
+      const claims = decodeJwtClaims(tokens?.access_token);
+      const roles =
+        Array.isArray(claims?.roles) && claims.roles.length > 0
+          ? claims.roles
+          : tokens?.user?.roles;
+      navigate(getDefaultLandingRoute({ roles }), { replace: true });
     } catch (err) {
       const msg = err.message || "Login failed. Please try again.";
       if (

@@ -86,12 +86,20 @@ func seedSingleAccount(ctx context.Context, db *sql.DB, spec SeedAccountSpec) er
 	email := strings.TrimSpace(strings.ToLower(spec.Email))
 	password := spec.Password
 
+	label := spec.RoleName
+	envHint := "DEFAULT_USER_EMAIL/DEFAULT_USER_PASSWORD"
+	if spec.RoleName == "admin" {
+		envHint = "ADMIN_EMAIL/ADMIN_PASSWORD"
+	} else if spec.RoleName == "user" {
+		label = "default user"
+	}
+
 	if email == "" || password == "" {
-		log.Printf("auth seed: skipping %s account seeding because email or password environment variable is not set", spec.RoleName)
+		log.Printf("auth seed: skipping %s account seeding (%s not set)", label, envHint)
 		return nil
 	}
 	if !emailRegex.MatchString(email) {
-		return fmt.Errorf("auth seed: invalid %s email %q", spec.RoleName, email)
+		return fmt.Errorf("auth seed: invalid %s email", label)
 	}
 	if len(password) < 8 {
 		return fmt.Errorf("auth seed: %s password must be at least 8 characters", spec.RoleName)
@@ -122,6 +130,7 @@ func seedSingleAccount(ctx context.Context, db *sql.DB, spec SeedAccountSpec) er
 		return fmt.Errorf("auth seed: resolve role %q: %w", spec.RoleName, err)
 	}
 
+	created := false
 	var userID uuid.UUID
 	err = tx.QueryRowContext(ctx, `
 		SELECT user_id
@@ -147,6 +156,7 @@ func seedSingleAccount(ctx context.Context, db *sql.DB, spec SeedAccountSpec) er
 		if err != nil {
 			return fmt.Errorf("auth seed: insert %s account: %w", spec.RoleName, err)
 		}
+		created = true
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -154,11 +164,17 @@ func seedSingleAccount(ctx context.Context, db *sql.DB, spec SeedAccountSpec) er
 		VALUES ($1, $2)
 		ON CONFLICT (user_id, role_id) DO NOTHING
 	`, userID, roleID); err != nil {
-		return fmt.Errorf("auth seed: assign role %q to %s: %w", spec.RoleName, email, err)
+		return fmt.Errorf("auth seed: assign role %q for %s: %w", spec.RoleName, label, err)
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("auth seed: commit %s account: %w", spec.RoleName, err)
+	}
+
+	if created {
+		log.Printf("auth seed: created %s account with global role %q", label, spec.RoleName)
+	} else {
+		log.Printf("auth seed: verified existing %s account has global role %q", label, spec.RoleName)
 	}
 
 	return nil

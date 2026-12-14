@@ -79,6 +79,10 @@ func main() {
 			log.Fatalf("Fatal: Database migration failed: %v\n", err)
 		}
 		log.Println("Database migrations executed successfully (Goose UP).")
+	} else {
+		if err := internal.SeedAccountsFromEnv(cfg.DatabaseURL); err != nil {
+			log.Fatalf("Fatal: Account seeding failed: %v\n", err)
+		}
 	}
 
 	// 4. Connect to Redis (Fatal if unavailable - OTP and token tracking depend on Redis)

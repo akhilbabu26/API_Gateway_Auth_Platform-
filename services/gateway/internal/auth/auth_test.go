@@ -390,3 +390,57 @@ func TestCheckAllowedRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestSuperAdminJWTAuth(t *testing.T) {
+	tm := newTestTokenManager(t, 15*time.Minute)
+	app := fiber.New()
+	app.Get("/v1/admin/overview", SuperAdminJWTAuth(tm, testIssuer), func(c *fiber.Ctx) error {
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	userTok, _ := tm.GenerateUserAccessToken(uuid.New(), "user@example.com", []string{"user"})
+	adminTok, _ := tm.GenerateUserAccessToken(uuid.New(), "admin@example.com", []string{"admin"})
+	wrongIssuerTM := jwt.NewTokenManager(testSecret, "other-issuer", 15*time.Minute, time.Hour)
+	wrongIssuerAdminTok, _ := wrongIssuerTM.GenerateUserAccessToken(uuid.New(), "admin@example.com", []string{"admin"})
+
+	expiredClaims := jwt.Claims{
+		UserID: uuid.New(),
+		Email:  "admin@example.com",
+		Roles:  []string{"admin"},
+		RegisteredClaims: golangjwt.RegisteredClaims{
+			Subject:   uuid.New().String(),
+			Issuer:    testIssuer,
+			IssuedAt:  golangjwt.NewNumericDate(time.Now().Add(-2 * time.Hour)),
+			ExpiresAt: golangjwt.NewNumericDate(time.Now().Add(-1 * time.Hour)),
+		},
+	}
+	expiredTok, _ := golangjwt.NewWithClaims(golangjwt.SigningMethodHS256, expiredClaims).SignedString([]byte(testSecret))
+
+	for _, tc := range []struct {
+		name string
+		auth string
+		want int
+	}{
+		{name: "missing auth", auth: "", want: http.StatusUnauthorized},
+		{name: "tampered token", auth: "Bearer " + adminTok[:len(adminTok)-4] + "xxxx", want: http.StatusUnauthorized},
+		{name: "expired token", auth: "Bearer " + expiredTok, want: http.StatusUnauthorized},
+		{name: "wrong issuer", auth: "Bearer " + wrongIssuerAdminTok, want: http.StatusUnauthorized},
+		{name: "ordinary user forbidden", auth: "Bearer " + userTok, want: http.StatusForbidden},
+		{name: "super admin allowed", auth: "Bearer " + adminTok, want: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			resp, err := app.Test(req, -1)
+			if err != nil {
+				t.Fatalf("app.Test failed: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}

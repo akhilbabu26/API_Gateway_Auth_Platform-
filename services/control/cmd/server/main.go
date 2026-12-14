@@ -15,6 +15,7 @@ import (
 	"control/internal/cache"
 	"control/internal/handler"
 	"control/internal/middleware"
+	"control/internal/model"
 	ctrlpg "control/internal/repository/postgres"
 	"control/internal/service"
 	"platform/config"
@@ -24,6 +25,14 @@ import (
 
 	"github.com/redis/go-redis/v9"
 )
+
+type redisPingAdapter struct {
+	client *redis.Client
+}
+
+func (a redisPingAdapter) Ping(ctx context.Context) error {
+	return a.client.Ping(ctx).Err()
+}
 
 func main() {
 	healthCheckFlag := flag.Bool("healthcheck", false, "Query local healthcheck endpoint and exit")
@@ -118,12 +127,28 @@ func main() {
 		os.Exit(1)
 	}
 
+	var redisPinger service.RedisPinger
+	if rdb != nil {
+		redisPinger = redisPingAdapter{client: rdb}
+	}
+	healthTargets := []model.AdminHealthTarget{
+		{ID: "api-gateway", Name: "API Gateway", URL: os.Getenv("GATEWAY_URL")},
+		{ID: "auth-service", Name: "Auth Service", URL: os.Getenv("AUTH_SERVICE_URL")},
+		{ID: "projects-service", Name: "Projects Service", URL: os.Getenv("PROJECTS_SERVICE_URL")},
+		{ID: "risk-service", Name: "Risk Service", URL: os.Getenv("RISK_SERVICE_URL")},
+	}
+	adminRepo := ctrlpg.NewAdminRepository(pool)
+	adminSvc := service.NewAdminService(adminRepo, redisPinger, healthTargets)
+	adminHandler := handler.NewAdminHandler(adminSvc)
+
 	healthHandler := handler.NewHealthHandler(repo, cfg.AppEnv)
-	app := handler.NewRouter(
+	app := handler.NewRouterWithAdmin(
 		healthHandler,
 		ctrlHandler,
 		internalHandler,
+		adminHandler,
 		middleware.AdminAuth(tokenMgr, cfg.JWTIssuer, middleware.NewPostgresMembershipReader(pool)),
+		middleware.SuperAdminAuth(tokenMgr, cfg.JWTIssuer, middleware.NewPostgresGlobalRoleReader(pool)),
 		middleware.InternalServiceAuth(serviceSecret),
 		corsMW,
 	)

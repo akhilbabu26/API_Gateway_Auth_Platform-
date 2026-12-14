@@ -119,3 +119,105 @@ func TestAdminAuth_Middleware(t *testing.T) {
 		}
 	})
 }
+
+type fakeGlobalRoleReader struct {
+	admins map[uuid.UUID]bool
+	err    error
+}
+
+func (f *fakeGlobalRoleReader) HasGlobalRole(_ context.Context, userID uuid.UUID, roleName string) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return roleName == "admin" && f.admins[userID], nil
+}
+
+func TestSuperAdminAuth_Middleware(t *testing.T) {
+	tm := jwt.NewTokenManager("test-secret-key-at-least-32-chars", "test-issuer", 15*time.Minute, time.Hour)
+	adminID := uuid.New()
+	demotedAdminID := uuid.New()
+	normalUserID := uuid.New()
+
+	reader := &fakeGlobalRoleReader{
+		admins: map[uuid.UUID]bool{
+			adminID: true,
+		},
+	}
+
+	app := fiber.New()
+	app.Get("/v1/admin/overview", SuperAdminAuth(tm, "test-issuer", reader), func(c *fiber.Ctx) error {
+		uid, ok := UserIDFromContext(c)
+		if !ok || uid != adminID {
+			t.Fatal("expected admin user ID in context")
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	adminTok, _ := tm.GenerateUserAccessToken(adminID, "admin@example.com", []string{"admin"})
+	demotedTok, _ := tm.GenerateUserAccessToken(demotedAdminID, "former@example.com", []string{"admin"})
+	userTok, _ := tm.GenerateUserAccessToken(normalUserID, "user@example.com", []string{"user"})
+
+	t.Run("missing token returns 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		resp, _ := app.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("ordinary user returns 403", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		req.Header.Set("Authorization", "Bearer "+userTok)
+		resp, _ := app.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("demoted or suspended admin denied by DB check with 403", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		req.Header.Set("Authorization", "Bearer "+demotedTok)
+		resp, _ := app.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 for demoted admin, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("active super admin succeeds without X-Project-ID", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		resp, _ := app.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("tampered token returns 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		req.Header.Set("Authorization", "Bearer "+adminTok[:len(adminTok)-4]+"xxxx")
+		resp, _ := app.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("role reader DB error fails closed with 500", func(t *testing.T) {
+		errReader := &fakeGlobalRoleReader{err: errors.New("connection refused")}
+		errApp := fiber.New()
+		errApp.Get("/v1/admin/overview", SuperAdminAuth(tm, "test-issuer", errReader), func(c *fiber.Ctx) error {
+			return c.SendStatus(fiber.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		resp, _ := errApp.Test(req, -1)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("expected 500 on role reader error, got %d", resp.StatusCode)
+		}
+	})
+}

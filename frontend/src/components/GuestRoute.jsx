@@ -1,8 +1,9 @@
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
+import { getDefaultLandingRoute } from "../utils/adminAuth";
 
 function GuestRoute({ children }) {
-  const { isAuthenticated, initializing } = useAuth();
+  const { isAuthenticated, initializing, user } = useAuth();
 
   if (initializing) {
     return (
@@ -16,7 +17,7 @@ function GuestRoute({ children }) {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={getDefaultLandingRoute(user)} replace />;
   }
 
   return children;

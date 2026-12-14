@@ -362,6 +362,9 @@ func (s *Server) setupProxyRoutes() error {
 			return fmt.Errorf("server: failed to initialize control reverse proxy: %w", err)
 		}
 		controlHandler := proxy.AdaptHTTPHandler(controlProxy)
+		superAdminMW := auth.SuperAdminJWTAuth(s.tokenManager, s.cfg.JWTIssuer)
+		s.app.All("/v1/admin", mountWithRateLimit(superAdminMW, controlHandler)...)
+		s.app.All("/v1/admin/*", mountWithRateLimit(superAdminMW, controlHandler)...)
 		s.app.All("/v1/*", mountWithRateLimit(controlHandler)...)
 	}
 

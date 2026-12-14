@@ -17,6 +17,20 @@ func NewRouter(
 	serviceAuth fiber.Handler,
 	corsMW ...fiber.Handler,
 ) *fiber.App {
+	return NewRouterWithAdmin(health, ctrl, internalH, nil, adminAuth, nil, serviceAuth, corsMW...)
+}
+
+// NewRouterWithAdmin constructs the Fiber HTTP router for Control API and optional Platform Super Admin routes.
+func NewRouterWithAdmin(
+	health *HealthHandler,
+	ctrl *ControlHandler,
+	internalH *InternalHandler,
+	adminH *AdminHandler,
+	adminAuth fiber.Handler,
+	superAdminAuth fiber.Handler,
+	serviceAuth fiber.Handler,
+	corsMW ...fiber.Handler,
+) *fiber.App {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -40,6 +54,23 @@ func NewRouter(
 		internal.Get("/tenants/:tenantId/snapshot", internalH.GetTenantSnapshot)
 		internal.Get("/resolve", internalH.ResolveTenant)
 		internal.Post("/resolve/api-key", internalH.ResolveAPIKey)
+	}
+
+	if adminH != nil && superAdminAuth != nil {
+		platformAdmin := app.Group("/v1/admin", superAdminAuth)
+		platformAdmin.Get("/overview", adminH.GetOverview)
+		platformAdmin.Get("/users", adminH.ListUsers)
+		platformAdmin.Get("/users/:id", adminH.GetUser)
+		platformAdmin.Patch("/users/:id/status", adminH.UpdateUserStatus)
+		platformAdmin.Put("/users/:id/roles", adminH.UpdateUserRoles)
+		platformAdmin.Get("/tenants", adminH.ListTenants)
+		platformAdmin.Get("/tenants/:id", adminH.GetTenant)
+		platformAdmin.Get("/projects", adminH.ListProjects)
+		platformAdmin.Get("/projects/:id", adminH.GetProject)
+		platformAdmin.Get("/health", adminH.GetSystemHealth)
+		platformAdmin.All("/*", func(c *fiber.Ctx) error {
+			return writeError(c, fiber.StatusNotFound, "NOT_FOUND", "admin endpoint not found")
+		})
 	}
 
 	v1 := app.Group("/v1", adminAuth)

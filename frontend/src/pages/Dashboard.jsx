@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
 import { gatewayApi } from "../services/gatewayApi";
+import { isSuperAdminUser } from "../utils/adminAuth";
 import {
   EMPTY_ROUTE,
   clearStoredSelection,
@@ -400,6 +402,15 @@ export default function Dashboard() {
           </div>
           <nav className="gw-nav">
             <button type="button" className="gw-nav-item active">Dashboard</button>
+            {isSuperAdminUser(user) && (
+              <Link
+                to="/admin"
+                className="gw-nav-item"
+                style={{ textDecoration: "none" }}
+              >
+                Platform Admin
+              </Link>
+            )}
             <button type="button" className="gw-nav-item disabled" disabled>
               API Playground <span className="gw-soon-pill">Soon</span>
             </button>

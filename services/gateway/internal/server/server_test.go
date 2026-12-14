@@ -1074,3 +1074,64 @@ func TestPlatformProxyRoutes_ProjectsAndControl(t *testing.T) {
 		t.Fatalf("control proxy: status=%d path=%q, want 200 /v1/upstreams", rec.Code, controlPath)
 	}
 }
+
+func TestServer_AdminRouteEdgeAuthorization(t *testing.T) {
+	var controlHits int
+	controlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controlHits++
+		if r.URL.Path != "/v1/admin/overview" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer controlSrv.Close()
+
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer authSrv.Close()
+
+	cfg := &config.Config{
+		AppEnv:             "test",
+		AuthServiceURL:     authSrv.URL,
+		ControlServiceURL:  controlSrv.URL,
+		ReadTimeout:        2 * time.Second,
+		WriteTimeout:       2 * time.Second,
+		IdleTimeout:        5 * time.Second,
+		CBFailureThreshold: 3,
+		CBCooldown:         5 * time.Second,
+		CBHalfOpenMaxCalls: 1,
+		JWTSecret:          "test-secret-must-be-at-least-32-bytes-long!!",
+		JWTIssuer:          "test-api-gateway",
+	}
+
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	userTok, _ := srv.TokenManager().GenerateUserAccessToken(uuid.New(), "user@example.com", []string{"user"})
+	adminTok, _ := srv.TokenManager().GenerateUserAccessToken(uuid.New(), "admin@example.com", []string{"admin"})
+
+	// 1. Missing token -> 401 before reaching control service
+	unauthRec := doRouterTest(t, srv.Router(), httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil))
+	if unauthRec.Code != http.StatusUnauthorized || controlHits != 0 {
+		t.Fatalf("unauth /v1/admin/overview: code=%d hits=%d, want 401 and 0", unauthRec.Code, controlHits)
+	}
+
+	// 2. Ordinary user -> 403 before reaching control service
+	userReq := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+	userReq.Header.Set("Authorization", "Bearer "+userTok)
+	userRec := doRouterTest(t, srv.Router(), userReq)
+	if userRec.Code != http.StatusForbidden || controlHits != 0 {
+		t.Fatalf("user /v1/admin/overview: code=%d hits=%d, want 403 and 0", userRec.Code, controlHits)
+	}
+
+	// 3. Super admin -> forwarded to control service (200)
+	adminReq := httptest.NewRequest(http.MethodGet, "/v1/admin/overview", nil)
+	adminReq.Header.Set("Authorization", "Bearer "+adminTok)
+	adminRec := doRouterTest(t, srv.Router(), adminReq)
+	if adminRec.Code != http.StatusOK || controlHits != 1 {
+		t.Fatalf("admin /v1/admin/overview: code=%d hits=%d, want 200 and 1", adminRec.Code, controlHits)
+	}
+}
